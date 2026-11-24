@@ -1,0 +1,9 @@
+{
+ "policy": "spec",
+ "ja": 1,
+ "slot_pin1": "-x",
+ "problems": [
+  "side B: 26 crossing pairs; nets involved most: AGP_REQ_N (22), AGP_CLK_CARD (4), AGP_AD31 (2), AGP_AD29 (2)",
+  "AGP_REQ_N estimated 77.0 mm > 60 mm limit"
+ ]
+}

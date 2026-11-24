@@ -1,0 +1,185 @@
+# mech/measurements.yaml
+# Source of truth for every physical number (spec section 3). Generator scripts read this file
+# and refuse to run on a null value. `source:` is one of reference:<repo>, measured, validated.
+# M1..M3 `candidates:` are rewritten by scripts/extract_refs.py; edit `value:` and `source:` by hand.
+# NANO frame: Nano top view, face up, not mirrored, KiCad axes (mm, +y down), origin at the board
+# outline centre, +x towards the USB connector end.
+M1:
+  item: Inner-row header spacing and which header (GPIO-0/GPIO-1) is on which long edge
+  value: null
+  source: null
+  candidates:
+    rgb2vga:
+      inner_row_spacing: 40.868
+      gpio0_side: +y
+      source: reference:bkw777/rgb2vga
+    domesday:
+      inner_row_spacing: 40.766
+      gpio0_side: unknown
+      source: reference:Domesday86/DomesdayDuplicator
+    myriadrf:
+      inner_row_spacing: 40.77
+      gpio0_side: +y
+      source: reference:myriadrf/component-libraries
+  references_agree: false
+M2:
+  item: Pin 1 corner of each header, seen from above
+  value: null
+  source: null
+  candidates:
+    rgb2vga:
+      gpio0_pin1:
+      - 21.443
+      - 20.432
+      gpio0_pin_direction: -x
+      gpio1_pin1:
+      - -26.817
+      - -20.436
+      gpio1_pin_direction: +x
+      odd_row: inner (towards board centre)
+    myriadrf:
+      gpio0_pin1:
+      - 21.199
+      - 20.445
+      gpio0_pin_direction: -x
+      gpio1_pin1:
+      - -27.056
+      - -20.322
+      gpio1_pin_direction: +x
+      odd_row: inner (towards board centre)
+  references_agree: false
+M3:
+  item: Mounting hole positions and diameter
+  value: null
+  source: null
+  candidates:
+    rgb2vga:
+      holes:
+      - - -34.3
+        - -21.2
+      - - -34.3
+        - 21.2
+      - - 34.3
+        - -21.2
+      - - 34.3
+        - 21.2
+      hole_d: 3.0
+      outline:
+      - 75.18
+      - 49.02
+    myriadrf:
+      holes:
+      - - -34.42
+        - -21.21
+      - - -34.42
+        - 21.21
+      - - 34.42
+        - -21.21
+      - - 34.42
+        - 21.21
+      hole_d: 3.2
+  references_agree: false
+M4:
+  item: Seated gap Nano top to carrier underside with the actual sockets
+  value: null
+  source: null
+  nominal: 11.0
+M5:
+  item: Card thickness at fingers
+  value: null
+  source: null
+  nominal: 1.57
+M6:
+  item: Finger geometry
+  value: null
+  source: null
+M7:
+  item: Row parity per side
+  value: null
+  source: null
+M8:
+  item: Which card face is side B
+  value: null
+  source: null
+M9:
+  item: Card length and lower-edge geometry
+  value: null
+  source: null
+M10:
+  item: Card continuity checks
+  value: null
+  source: null
+M11:
+  item: Wall wart
+  value: null
+  source: null
+M12:
+  item: Tallest part on Nano top between headers; 2x13 and 2-pin header faces
+  value: null
+  source: null
+M13:
+  item: USB plug and boot overhang and height
+  value: null
+  source: null
+slot_pullback:
+  value: null
+  source: null
+  default: 0.2
+  note: confirm fab minimum copper-to-routed-edge first
+nano_3d:
+  item: Component envelopes for the Nano 3D model (feeds M12/M13 checks; not a substitute for them)
+  candidates:
+    rgb2vga:
+      source: reference:bkw777/rgb2vga (pcb/000_LOCAL.pretty/3dshapes/DE0-Nano_bare.step)
+      pcb_thickness: 1.6
+      parts:
+        power_header_2pin:
+          x:
+          - 31.644
+          - 37.444
+          y:
+          - -17.145
+          - -12.065
+          z:
+          - -3.51
+          - 10.71
+        usb_mini_b:
+          x:
+          - 28.1
+          - 37.3
+          y:
+          - 6.55
+          - 16.45
+          z:
+          - -0.95
+          - 4.047
+        header_gpio0:
+          x:
+          - -28.2
+          - 22.6
+          y:
+          - 19.16
+          - 24.24
+          z:
+          - -2.95
+          - 8.59
+        header_gpio1:
+          x:
+          - -28.2
+          - 22.6
+          y:
+          - -24.24
+          - -19.16
+          z:
+          - -2.95
+          - 8.59
+        header_2x13_bottom:
+          x:
+          - -37.338
+          - -32.258
+          y:
+          - -16.51
+          - 16.51
+          z:
+          - -10.19
+          - 1.35
