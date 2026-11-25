@@ -7,3 +7,6 @@ node_modules/
 refs/*
 !refs/REPORT.md
 fpga/build/
+*.lck
+*.kicad_prl
+fp-info-cache

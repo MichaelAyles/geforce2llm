@@ -187,8 +187,8 @@ Legend: **FPGA** = routed to a Nano GPIO on the same side. **PU** = 8.2 k pull-u
 | Pin | Side B signal | Side B treatment | Side A signal | Side A treatment |
 |----|----|----|----|----|
 | 1 | OVRCNT# | NC | +12V | `+12V_CARD` |
-| 2 | +5V | `+5V` | TYPEDET# | test point only |
-| 3 | +5V | `+5V` | GC_DET# / reserved | NC |
+| 2 | +5V | `+5V_CARD` | TYPEDET# | test point only |
+| 3 | +5V | `+5V_CARD` | GC_DET# / reserved | NC |
 | 4 | USB+ | NC | USB- | NC |
 | 5 | GND | `GND` | GND | `GND` |
 | 6 | INTB# | PU | INTA# | FPGA (input-only pin) + PU, `AGP_INTA_N` |
@@ -313,7 +313,7 @@ No length matching. At 33 MHz, and at 66 MHz over these distances, it does not m
 ### 7.4 Ground and decoupling
 
 - GND pour on both layers, stitched every 10 mm, and around the slot on both sides.
-- 100 nF 0603 at every card power pin group, within 5 mm of the pad: pins 9, 16, 28, 34, 40, 47, 52, 58, 64 on `+3V3_CARD` (one cap per position, alternating between the A and B sides of the slot, except position 47 which is power on side B only so its cap goes on the B side), one at B2/B3 on `+5V`, one at A1 on `+12V_CARD`.
+- 100 nF 0603 at every card power pin group, within 5 mm of the pad: pins 9, 16, 28, 34, 40, 47, 52, 58, 64 on `+3V3_CARD` (one cap per position, alternating between the A and B sides of the slot, except position 47 which is power on side B only so its cap goes on the B side), one at B2/B3 on `+5V_CARD`, one at A1 on `+12V_CARD`.
 - 100 uF bulk on `+3V3_CARD` within 20 mm of the slot.
 - Signals run without vias because the socket pins are through-hole and reach both layers. Power and ground do use vias.
 
@@ -375,7 +375,7 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
    kicad/           project, schematic, custom symbol and footprint libs
    fpga/            pins.qsf (generated)
    ```
-2. `agp_pins.csv` transcribed from section 5, then a test that counts: 25 side A FPGA nets, 24 side B, 17 `+3V3_CARD` pads, 2 `+5V`, 1 `+12V_CARD`, 16 GND pads, 0 pads at 22 to 25 or 42 to 45.
+2. `agp_pins.csv` transcribed from section 5, then a test that counts: 25 side A FPGA nets, 24 side B, 17 `+3V3_CARD` pads, 2 `+5V_CARD`, 1 `+12V_CARD`, 16 GND pads, 0 pads at 22 to 25 or 42 to 45.
 3. Symbols: AGP slot (from the CSV), DE0-Nano (two 2x20 units, power pins flagged, pin 29 marked no-connect).
 4. Footprints from the generator scripts. Refuse to run if any required measurement is missing.
 5. Schematic: power input, two 7805-footprint regulators, card power relay, Nano sockets, slot, pull-ups, Vref divider, LEDs, test points, debug header. (Rev 3.3: CopperPilot generates schematic and PCB from a brief written by Claude Code; Claude Code then checks the result against this spec.)

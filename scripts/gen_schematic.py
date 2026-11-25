@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Generate the carrier schematic (kicad/geforce2llm.kicad_sch) and project files from the spec data.
+
+Inputs (all of them source-of-truth files, nothing hand-placed):
+  spec/agp_pins.csv                 slot pads, signals, treatments, nets
+  spec/de0nano_headers.csv          Nano header pins
+  fpga/scenarios/<SCENARIO>/assignment.csv   which Nano pin each net uses (PROVISIONAL until M1/M8)
+  spec/SPEC.md Rev 3.3              the circuit described in `circuit()` below, section by section
+
+Connections are made with net labels placed exactly on pin ends (no drawn wires); every unused pin
+gets a no-connect flag. The script is idempotent: UUIDs are derived from reference + pin, so
+regenerating gives a stable diff.
+"""
+import csv
+import math
+import pathlib
+import sys
+import uuid
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from kicad_lib import pins as lib_pins, raw_symbol  # noqa: E402
+
+SCENARIO = "ja0_pin1far"
+PROJECT = "geforce2llm"
+KDIR = ROOT / "kicad"
+SCH = KDIR / f"{PROJECT}.kicad_sch"
+GRID = 2.54
+
+FP = dict(
+    R0603="Resistor_SMD:R_0603_1608Metric", R0805="Resistor_SMD:R_0805_2012Metric",
+    C0603="Capacitor_SMD:C_0603_1608Metric", C0805="Capacitor_SMD:C_0805_2012Metric",
+    C1206="Capacitor_SMD:C_1206_3216Metric", C1210="Capacitor_SMD:C_1210_3225Metric",
+    CP8="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm", RN4="Resistor_SMD:R_Array_Convex_4x0603",
+    LED="LED_SMD:LED_0603_1608Metric", TO220="Package_TO_SOT_THT:TO-220-3_Vertical",
+    SOT23="Package_TO_SOT_SMD:SOT-23", SMA="Diode_SMD:D_SMA", SMB="Diode_SMD:D_SMB", SOD123="Diode_SMD:D_SOD-123",
+    RELAY="Relay_THT:Relay_SPST_SANYOU_SRD_Series_Form_A",
+    SJ_OPEN="Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm",
+    SJ_BRIDGED="Jumper:SolderJumper-2_P1.3mm_Bridged_RoundedPad1.0x1.5mm",
+    HDR1x2="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
+    HDR2x5="Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical",
+    JACK="Connector_BarrelJack:BarrelJack_Horizontal",
+    FUSE="Fuse:Fuseholder_Clip-5x20mm_Keystone_3517_Inline_P23.11x6.76mm_D1.70mm_Horizontal",
+    XH2="Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical",
+    TP_LOOP="TestPoint:TestPoint_Loop_D2.50mm_Drill1.0mm", TP_PAD="TestPoint:TestPoint_Pad_D1.0mm",
+    M3="MountingHole:MountingHole_3.2mm_M3",
+    NANO="geforce2llm:DE0-Nano_Carrier_PROVISIONAL", SLOT="geforce2llm:AGP_Slot_PROVISIONAL",
+)
+
+
+# ---------------------------------------------------------------- circuit description
+class Part:
+    def __init__(self, ref, lib_id, value, fp, nets, block, dnp=False, fields=None, unit=1):
+        self.ref, self.lib_id, self.value, self.fp = ref, lib_id, value, fp
+        self.nets = nets            # {pin_number: net or None}
+        self.block, self.dnp, self.unit = block, dnp, unit
+        self.fields = fields or {}
+
+
+def circuit():
+    agp = list(csv.DictReader(open(ROOT / "spec/agp_pins.csv")))
+    hdr = list(csv.DictReader(open(ROOT / "spec/de0nano_headers.csv")))
+    asg = list(csv.DictReader(open(ROOT / "fpga/scenarios" / SCENARIO / "assignment.csv")))
+    P = []
+    n = {"R": 0, "C": 0, "D": 0, "TP": 0, "H": 0, "RN": 0, "FLG": 0}
+
+    def ref(prefix):
+        n[prefix] += 1
+        return f"{prefix}{n[prefix]}"
+
+    def R(a, b, val, block, fp=FP["R0603"], dnp=False, note=None):
+        P.append(Part(ref("R"), "Device:R", val, fp, {"1": a, "2": b}, block, dnp,
+                      {"Note": note} if note else None))
+
+    def C(a, b, val, block, fp=FP["C0603"], pol=False, note=None):
+        P.append(Part(ref("C"), "Device:C_Polarized" if pol else "Device:C", val, fp, {"1": a, "2": b}, block,
+                      fields={"Note": note} if note else None))
+
+    def LED(net, rval, block, colour="green"):
+        mid = f"LED_{net.strip('+').replace('+', '')}"
+        R(net, mid, rval, block)
+        P.append(Part(ref("D"), "Device:LED", colour, FP["LED"], {"2": mid, "1": "GND"}, block))
+
+    def TP(net, block, fp=FP["TP_LOOP"]):
+        P.append(Part(ref("TP"), "Connector:TestPoint", net, fp, {"1": net}, block))
+
+    def FLAG(net, block):
+        P.append(Part(f"#FLG{n['FLG'] + 1:02d}", "power:PWR_FLAG", "PWR_FLAG", "", {"1": net}, block))
+        n["FLG"] += 1
+
+    # --- 4.2 input stage
+    b = "Power input (spec 4.2)"
+    P.append(Part("J1", "Connector:Barrel_Jack", "12V 5.5/2.1mm (M11)", FP["JACK"], {"1": "+12V_RAW", "2": "GND"}, b,
+                  fields={"Note": "pin 1 = centre, centre positive: confirm against jack datasheet and M11"}))
+    P.append(Part("F1", "Device:Fuse", "3.15A", FP["FUSE"], {"1": "+12V_RAW", "2": "+12V_FUSED"}, b))
+    P.append(Part("J2", "Connector_Generic:Conn_01x02", "SW1 rocker, 3A @ 12V (off-board)", FP["XH2"],
+                  {"1": "+12V_FUSED", "2": "+12V_IN"}, b))
+    n["D"] += 1
+    P.append(Part(f"D{n['D']}", "Device:D_Zener", "SMBJ15A", FP["SMB"], {"1": "+12V_IN", "2": "GND"}, b,
+                  fields={"Note": "unidirectional TVS, also the reverse-polarity crowbar"}))
+    C("+12V_IN", "GND", "100uF 25V", b, FP["CP8"], pol=True)
+    LED("+12V_IN", "4k7", b)
+    TP("+12V_IN", b)
+    FLAG("+12V_IN", b)
+    FLAG("GND", b)
+    for _ in range(3):
+        TP("GND", b)
+
+    # --- 4.3 regulators
+    b = "Regulators (spec 4.3, M14)"
+    P.append(Part("U1", "Regulator_Linear:L7805", "12V->5V SMPS module, 78xx pinout", FP["TO220"],
+                  {"1": "+12V_IN", "2": "GND", "3": "+5V"}, b, fields={"Note": "drop-in module; rating per M14"}))
+    C("+12V_IN", "GND", "10uF 25V", b, FP["C1206"], note="U1 input")
+    C("+5V", "GND", "22uF", b, FP["C1206"])
+    C("+5V", "GND", "22uF", b, FP["C1206"])
+    P.append(Part("U2", "Regulator_Linear:L7805", "5V->3.3V SMPS module, 78xx pinout", FP["TO220"],
+                  {"1": "+5V_CARD", "2": "GND", "3": "+3V3_CARD"}, b, fields={"Note": "drop-in module; rating per M14"}))
+    C("+5V_CARD", "GND", "10uF", b, FP["C0805"], note="U2 input")
+    C("+3V3_CARD", "GND", "47uF", b, FP["C1210"])
+    C("+3V3_CARD", "GND", "47uF", b, FP["C1210"])
+    C("+3V3_CARD", "GND", "220uF polymer", b, FP["CP8"], pol=True, note="drop if over U2 max capacitive load (M14)")
+    R("+3V3_CARD", "GND", "470R", b, FP["R0805"], note="bleed, spec 4.5")
+    LED("+5V", "1k5", b)
+    LED("+5V_CARD", "1k5", b)
+    LED("+3V3_CARD", "680R", b)
+    for net in ("+5V", "+5V_CARD", "+3V3_CARD", "NANO_VSYS", "+12V_CARD"):
+        TP(net, b)
+    FLAG("+5V_CARD", b)
+
+    # --- 4.7 relay
+    b = "Card power relay (spec 4.7)"
+    P.append(Part("K1", "Relay:SANYOU_SRD_Form_A", "SRD-05VDC-SL-A (5V coil, 10A)", FP["RELAY"],
+                  {"5": "+5V", "2": "K1_COIL_LO", "1": "+5V", "3": "+5V_CARD"}, b))
+    n["D"] += 1
+    P.append(Part(f"D{n['D']}", "Device:D", "1N4148W", FP["SOD123"], {"1": "+5V", "2": "K1_COIL_LO"}, b,
+                  fields={"Note": "coil flyback"}))
+    P.append(Part("Q1", "Transistor_FET:2N7002", "2N7002", FP["SOT23"],
+                  {"1": "CARD_PWR_EN", "2": "GND", "3": "K1_COIL_LO"}, b))
+    R("CARD_PWR_EN", "GND", "100k", b, note="keeps K1 open while the FPGA is unconfigured")
+    P.append(Part("JP3", "Jumper:Jumper_2_Open", "K1 bypass (bring-up)", FP["HDR1x2"], {"1": "+5V", "2": "+5V_CARD"}, b,
+                  fields={"Note": "default open; pin header + jumper cap for ~3 A"}))
+
+    # --- 4.1 / 4.4 12V card and Nano power
+    b = "Nano power, card 12V (spec 4.1, 4.4)"
+    P.append(Part("JP1", "Jumper:SolderJumper_2_Open", "+12V to card (default open)", FP["SJ_OPEN"],
+                  {"1": "+12V_IN", "2": "+12V_CARD"}, b))
+    n["D"] += 1
+    P.append(Part(f"D{n['D']}", "Device:D_Schottky", "SS14", FP["SMA"], {"2": "+5V", "1": "NANO_VSYS_D"}, b,
+                  fields={"Note": "D3 in spec: stops Nano USB back-feeding +5V"}))
+    P.append(Part("JP2", "Jumper:SolderJumper_2_Bridged", "Nano VSYS (default closed)", FP["SJ_BRIDGED"],
+                  {"1": "NANO_VSYS_D", "2": "NANO_VSYS"}, b))
+    FLAG("NANO_VSYS", b)
+
+    # --- Nano
+    b = "DE0-Nano (spec 6)"
+    by_pin = {(int(r["header"]), int(r["header_pin"])): r for r in asg}
+    for h in (0, 1):
+        nets = {}
+        for r in (x for x in hdr if x["header"] == str(h)):
+            p = int(r["pin"])
+            num = f"{h}_{p}"
+            if r["kind"] == "PWR_IN":
+                nets[num] = "NANO_VSYS"
+            elif r["kind"] == "GND":
+                nets[num] = "GND"
+            elif r["kind"] == "PWR_OUT":
+                nets[num] = None            # pin 29: Nano 3.3 V, deliberately unconnected
+            elif (h, p) in by_pin:
+                nets[num] = by_pin[(h, p)]["port"]
+            else:
+                nets[num] = None
+        P.append(Part("NANO1", "geforce2llm:DE0-Nano", "DE0-Nano", FP["NANO"], nets, b, unit=h + 1,
+                      fields={"Note": f"pin plan {SCENARIO} (PROVISIONAL until M1/M8)"}))
+    R("AGP_CLK", "AGP_CLK_CARD", "33R", b, note="within 5 mm of the Nano pin (spec 7.3)")
+    R("+3V3_CARD", "CARD_PGOOD", "10k", b, note="CARD_PGOOD series (spec 4.5)")
+    R("CARD_PGOOD", "GND", "47k", b, note="CARD_PGOOD pull-down (spec 4.5)")
+    dbg = sorted((r for r in asg if r["port"].startswith("DBG")), key=lambda r: r["port"])
+    jn = {str(i + 1): r["port"] for i, r in enumerate(dbg)}
+    jn.update({"9": "GND", "10": "GND"})
+    P.append(Part("J3", "Connector_Generic:Conn_02x05_Odd_Even", "Debug (8 x JA spare)", FP["HDR2x5"], jn, b))
+
+    # --- AGP slot
+    b = "AGP slot (spec 5)"
+    for u, side in ((1, "A"), (2, "B")):
+        nets = {r["pad"]: (r["net"] or None) for r in agp if r["side"] == side}
+        P.append(Part("J4", "geforce2llm:AGP_Slot", "MS-8816 card edge", FP["SLOT"], nets, b, unit=u,
+                      fields={"Note": "slot footprint PROVISIONAL until M5-M7"}))
+    b = "Slot pull-ups and terminations (spec 5.1)"
+    pu = {"B": [], "A": []}
+    for r in agp:
+        if r["treatment"] in ("PU", "FPGA+PU", "FPGA_IN+PU"):
+            pu[r["side"]].append(r)
+    for side in ("B", "A"):
+        rs = sorted(pu[side], key=lambda r: int(r["pin"]))
+        for i in range(0, len(rs), 4):
+            grp = rs[i:i + 4]
+            nets = {}
+            for k, r in enumerate(grp, start=1):
+                nets[str(k)] = r["net"]
+                nets[str(9 - k)] = "+3V3_CARD"
+            P.append(Part(ref("RN"), "Device:R_Pack04", "8k2", FP["RN4"], nets, b,
+                          fields={"Note": f"side {side} pull-ups: " + ", ".join(r['pad'] for r in grp)}))
+    for r in agp:
+        if r["treatment"] == "FPGA+PD1K":
+            R(r["net"], "GND", "1k", b, note=f"{r['pad']} {r['signal']} pull-down (spec 5.1)")
+        if r["treatment"] == "NC+DNP_PD":
+            R(r["net"], "GND", "DNP", b, dnp=True, note=f"{r['pad']} {r['signal']}: fit per section 12.2 diff")
+        if r["treatment"] == "VREF":
+            R("+3V3_CARD", r["net"], "1k5", b, note="Vref divider top")
+            R(r["net"], "GND", "1k0", b, note="Vref divider bottom, 1.32 V")
+            C(r["net"], "GND", "100nF", b)
+        if r["treatment"] == "TP":
+            TP(r["net"], b, FP["TP_PAD"])
+    b = "Slot decoupling (spec 7.4)"
+    for pos in (9, 16, 28, 34, 40, 47, 52, 58, 64):
+        C("+3V3_CARD", "GND", "100nF", b, note=f"at slot position {pos}")
+    C("+5V_CARD", "GND", "100nF", b, note="at B2/B3")
+    C("+12V_CARD", "GND", "100nF", b, FP["C0805"], note="at A1")
+    C("+3V3_CARD", "GND", "100uF", b, FP["C1210"], note="bulk within 20 mm of the slot")
+
+    b = "Mechanical (spec 7.5)"
+    for note in ("leg", "leg", "leg", "leg", "card support bracket (M9)"):
+        n["H"] += 1
+        P.append(Part(f"H{n['H']}", "Mechanical:MountingHole", "M3", FP["M3"], {}, b, fields={"Note": note}))
+    return P
+
+
+# ---------------------------------------------------------------- writer
+def U(*parts):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "geforce2llm-sch/" + "/".join(map(str, parts))))
+
+
+def q(s):
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def snap(v):
+    return round(v / 1.27) * 1.27
+
+
+def text_len(s):
+    return len(s) * 1.27 * 0.75 + 2.0
+
+
+class Placed:
+    def __init__(self, part, pins):
+        self.part, self.pins = part, pins
+        xs = [p["x"] for p in pins] or [0]
+        ys = [p["y"] for p in pins] or [0]
+        lab = {0: 0.0, 180: 0.0, 90: 0.0, 270: 0.0}
+        for p in pins:
+            net = part.nets.get(p["number"])
+            if net:
+                lab[int(p["angle"])] = max(lab[int(p["angle"])], text_len(net))
+        # bbox in symbol coords (+y up), padded for body and labels
+        self.x0 = min(min(xs), -2.54) - lab[0] - 2
+        self.x1 = max(max(xs), 2.54) + lab[180] + 2
+        self.y0 = min(min(ys), -2.54) - lab[90] - 4
+        self.y1 = max(max(ys), 2.54) + lab[270] + 4
+        # Reference/Value are centred on the origin: make room for the wider of the two
+        half = max(text_len(part.value), text_len(part.ref)) / 2 + 1
+        self.x0, self.x1 = min(self.x0, -half), max(self.x1, half)
+        self.w, self.h = self.x1 - self.x0, self.y1 - self.y0
+        self.at = (0.0, 0.0)
+
+
+def layout(parts):
+    blocks = []
+    for p in parts:
+        if not blocks or blocks[-1][0] != p.block:
+            blocks.append((p.block, []))
+        blocks[-1][1].append(p)
+    placed, texts = [], []
+    # big parts (Nano, slot) get their own columns; the rest flow in columns of fixed width
+    col_x, col_top, max_h = 20.0, 30.0, 0.0
+    PAGE_H = 560.0
+    x, y = col_x, col_top
+    col_w = 0.0
+    for name, ps in blocks:
+        items = []
+        for p in ps:
+            pins = [pp for pp in lib_pins(p.lib_id) if pp["unit"] in (0, p.unit)]
+            items.append(Placed(p, pins))
+        # block: lay items in rows of width <= 150 mm
+        row_w_max = max(150.0, max(i.w for i in items) + 2)
+        rows, cur, cw = [], [], 0.0
+        for it in items:
+            if cur and cw + it.w > row_w_max:
+                rows.append(cur)
+                cur, cw = [], 0.0
+            cur.append(it)
+            cw += it.w
+        if cur:
+            rows.append(cur)
+        bh = 10 + sum(max(i.h for i in r) for r in rows)
+        bw = max(sum(i.w for i in r) for r in rows)
+        if y + bh > PAGE_H and y > col_top:
+            x += col_w + 15
+            y, col_w = col_top, 0.0
+        texts.append((name, x, y + 4))
+        yy = y + 10
+        for r in rows:
+            xx = x
+            rh = max(i.h for i in r)
+            for it in r:
+                # symbol origin so that bbox top-left sits at (xx, yy); schematic y = origin_y - sym_y
+                ox = snap(xx - it.x0)
+                oy = snap(yy + it.y1)
+                it.at = (ox, oy)
+                placed.append(it)
+                xx += it.w
+            yy += rh
+        y = yy + 12
+        col_w = max(col_w, bw)
+    width = x + col_w + 20
+    return placed, texts, width
+
+
+def label_for(px, py, ang, net, uid):
+    # pin angle = direction from connection point towards the body; label points away from it
+    la = {0: 180, 180: 0, 90: 270, 270: 90}[int(ang) % 360]
+    just = "right" if la in (180, 270) else "left"
+    return (f'\t(label {q(net)} (at {px:.2f} {py:.2f} {la}) (fields_autoplaced yes)\n'
+            f'\t\t(effects (font (size 1.27 1.27)) (justify {just} bottom)) (uuid "{uid}"))\n')
+
+
+def write(parts):
+    placed, texts, width = layout(parts)
+    root = U("root")
+    paper = "A0" if width > 841 else "A1"
+    lib_ids = sorted({p.lib_id for p in parts})
+    out = [f'(kicad_sch (version 20250114) (generator "gen_schematic") (generator_version "10.0")\n'
+           f'\t(uuid "{root}")\n\t(paper "{paper}")\n'
+           f'\t(title_block (title "DE0-Nano AGP carrier") (rev "A-draft") (company "geforce2llm")\n'
+           f'\t\t(comment 1 "Generated by scripts/gen_schematic.py from spec Rev 3.3. Do not edit by hand.")\n'
+           f'\t\t(comment 2 "Pin plan {SCENARIO}: PROVISIONAL until M1/M8. Slot and Nano footprints PROVISIONAL."))\n',
+           "\t(lib_symbols\n"]
+    for lid in lib_ids:
+        out.append("\t\t" + raw_symbol(lid).replace("\n", "\n\t\t") + "\n")
+    out.append("\t)\n")
+    for name, x, y in texts:
+        out.append(f'\t(text {q(name)} (exclude_from_sim no) (at {x:.2f} {y:.2f} 0)\n'
+                   f'\t\t(effects (font (size 2.54 2.54) (bold yes)) (justify left bottom)) (uuid "{U("t", name)}"))\n')
+    for it in placed:
+        p = it.part
+        ox, oy = it.at
+        ref_y = oy - it.y1 + 4 - 1.27
+        val_y = oy - it.y0 - 4 + 2.54
+        out.append(f'\t(symbol (lib_id {q(p.lib_id)}) (at {ox:.2f} {oy:.2f} 0) (unit {p.unit})\n'
+                   f'\t\t(exclude_from_sim no) (in_bom {"no" if p.ref.startswith(("#", "H", "TP")) or p.dnp else "yes"})'
+                   f' (on_board {"no" if p.ref.startswith("#") else "yes"}) (dnp {"yes" if p.dnp else "no"})\n'
+                   f'\t\t(uuid "{U(p.ref, p.unit)}")\n')
+        hide_ref = " (hide yes)" if p.ref.startswith("#") else ""
+        out.append(f'\t\t(property "Reference" {q(p.ref)} (at {ox:.2f} {ref_y:.2f} 0) (effects (font (size 1.27 1.27)){hide_ref}))\n')
+        out.append(f'\t\t(property "Value" {q(p.value)} (at {ox:.2f} {val_y:.2f} 0) (effects (font (size 1.27 1.27))))\n')
+        out.append(f'\t\t(property "Footprint" {q(p.fp)} (at {ox:.2f} {oy:.2f} 0) (effects (font (size 1.27 1.27)) (hide yes)))\n')
+        out.append(f'\t\t(property "Datasheet" "" (at {ox:.2f} {oy:.2f} 0) (effects (font (size 1.27 1.27)) (hide yes)))\n')
+        for k, v in p.fields.items():
+            out.append(f'\t\t(property {q(k)} {q(v)} (at {ox:.2f} {oy:.2f} 0) (effects (font (size 1.27 1.27)) (hide yes)))\n')
+        for pp in it.pins:
+            out.append(f'\t\t(pin {q(pp["number"])} (uuid "{U(p.ref, p.unit, "pin", pp["number"])}"))\n')
+        out.append(f'\t\t(instances (project {q(PROJECT)} (path "/{root}" (reference {q(p.ref)}) (unit {p.unit}))))\n\t)\n')
+        for pp in it.pins:
+            px, py = ox + pp["x"], oy - pp["y"]
+            net = p.nets.get(pp["number"])
+            if net:
+                out.append(label_for(px, py, pp["angle"], net, U(p.ref, p.unit, "lab", pp["number"])))
+            elif pp["type"] != "no_connect" and not pp["hidden"]:
+                out.append(f'\t(no_connect (at {px:.2f} {py:.2f}) (uuid "{U(p.ref, p.unit, "nc", pp["number"])}"))\n')
+    out.append('\t(sheet_instances (path "/" (page "1")))\n)\n')
+    SCH.write_text("".join(out))
+    return paper, len(placed)
+
+
+def write_project():
+    (KDIR / f"{PROJECT}.kicad_pro").write_text(
+        '{\n  "meta": {"filename": "%s.kicad_pro", "version": 3},\n'
+        '  "sheets": [["%s", "Root"]],\n  "boards": [],\n  "text_variables": {}\n}\n' % (PROJECT, U("root")))
+    (KDIR / "sym-lib-table").write_text(
+        '(sym_lib_table\n  (version 7)\n  (lib (name "geforce2llm")(type "KiCad")(uri "${KIPRJMOD}/lib/geforce2llm.kicad_sym")(options "")(descr "project symbols, generated"))\n)\n')
+    (KDIR / "fp-lib-table").write_text(
+        '(fp_lib_table\n  (version 7)\n  (lib (name "geforce2llm")(type "KiCad")(uri "${KIPRJMOD}/lib/geforce2llm.pretty")(options "")(descr "project footprints, generated"))\n)\n')
+
+
+def main():
+    parts = circuit()
+    write_project()
+    paper, count = write(parts)
+    print(f"wrote {SCH.relative_to(ROOT)}: {count} symbol units, paper {paper}")
+
+
+if __name__ == "__main__":
+    main()

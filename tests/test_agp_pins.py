@@ -34,7 +34,7 @@ def test_power_counts():
     rs = rows()
     count = lambda net: sum(1 for r in rs if r["net"] == net)
     assert count("+3V3_CARD") == 17
-    assert count("+5V") == 2
+    assert count("+5V_CARD") == 2
     assert count("+12V_CARD") == 1
     assert count("GND") == 16
 

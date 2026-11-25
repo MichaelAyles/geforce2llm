@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "geforce2llm")(type "KiCad")(uri "${KIPRJMOD}/lib/geforce2llm.kicad_sym")(options "")(descr "project symbols, generated"))
+)
