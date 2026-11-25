@@ -157,7 +157,7 @@ def main():
         lines = [f"{u} {rail}", f"TOP  {top_row}", f"IN   {xs_sorted(cin)}", f"OUT  {xs_sorted(cout)}   L {L}"]
         if u == "U2":
             bleed = next(r for r, f in F.items() if f.HasField("Note") and "bleed" in f.GetFieldText("Note"))
-            lines.append(f"SHUNT R8 10mR  BLEED {bleed}")
+            lines.append(f"LINK R8 0R  BLEED {bleed}")
         legends.append((u, lines, x, y))
     ybase = max(y for *_, y in legends)
     for u, lines, x, _ in legends:

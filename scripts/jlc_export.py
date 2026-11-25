@@ -5,7 +5,8 @@
 
 Sourcing fields (LCSC, Manufacturer, MPN, JLC, Qty, Order note) come from the schematic, which
 gen_schematic.py fills from its SRC table. Placement and the SMD/THT split come from the board:
-kicad-cli's position export with --smd-only, so only footprints whose attribute is SMD go to JLC.
+kicad-cli's position export with --smd-only, so only footprints whose attribute is SMD go to JLC, except
+parts whose JLC field is "hand" (SMD fitted by hand; they go on handsolder.csv).
 Run it on the routed board (the XPS copy is the master); positions on an unrouted/staged board are
 meaningless.
 
@@ -91,7 +92,7 @@ def main():
         lcsc = f.get("LCSC", "")
         if not lcsc:
             unsourced.append(ref)
-        if ref in smd:
+        if ref in smd and f.get("JLC") != "hand":
             key = (lcsc, p["footprint"].split(":")[-1]) if lcsc else (ref, p["footprint"].split(":")[-1])
             jlc.setdefault(key, []).append(ref)
         else:

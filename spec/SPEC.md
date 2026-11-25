@@ -193,7 +193,7 @@ Three rail LEDs: 12 V, 5 V, 3.3 V (card). Loop test points on every rail, plus t
 
 Eight activity LEDs, one on each debug-header net (DBG0 to DBG7) through 1k to GND. That is about 1.3 mA per pin, which does not bother a logic analyser on J3. The bus itself is far too fast to see directly. The FPGA drives these with pulse-stretched (about 30 ms one-shot) activity: FRAME#, DEVSEL#/TRDY#, REQ#/GNT#/PIPE#/SBA, RST#, INTA#, and PERR#/SERR# latched. The Nano's own eight LEDs face up once it is in its sockets and are free for status too.
 
-Card 3.3 V current shunt (M14): U2's output is `+3V3_REG`, which feeds `+3V3_CARD` through a 10 mohm 2512 resistor. That gives 10 mV/A, so a multimeter across the two test points reads current directly. Route each test point from its own shunt pad (Kelvin connection), not from the plane. U2's feedback senses `+3V3_REG`, so the card sees 40 mV less at 4 A (3.24 V), well inside the 3.3 V +/- 0.3 V limit.
+Card 3.3 V current shunt (M14): U2's output is `+3V3_REG`, which feeds `+3V3_CARD` through R8, a 2512 footprint. Rev 3.6 builds it as a 0R link (hand-fitted, with D1, to keep both off the JLC extended list); fit the 10 mohm shunt (C393072) instead when M14 is measured. That gives 10 mV/A, so a multimeter across the two test points reads current directly. Route each test point from its own shunt pad (Kelvin connection), not from the plane. U2's feedback senses `+3V3_REG`, so the card sees 40 mV less at 4 A (3.24 V), well inside the 3.3 V +/- 0.3 V limit.
 
 ### 4.7 Card power (no switch, Rev 3.6)
 

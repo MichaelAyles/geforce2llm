@@ -115,7 +115,7 @@ def main():
     check(net_of("J4", "B2") == "+5V" and net_of("J4", "B3") == "+5V", "slot B2/B3 on +5V")
     check("+5V_CARD" not in nets and "CARD_PWR_EN" not in nets, "no +5V_CARD / CARD_PWR_EN nets")
     # 3.3 V shunt between U2's output and the card rail
-    sh = [r for r, _ in nets.get("+3V3_REG", []) if comps[r]["value"] == "10mR"]
+    sh = [r for r, _ in nets.get("+3V3_REG", []) if comps[r]["value"] in ("0R", "10mR")]
     check(len(sh) == 1 and {net_of(sh[0], "1"), net_of(sh[0], "2")} == {"+3V3_REG", "+3V3_CARD"}, f"3.3 V shunt {sh}")
     # debug LEDs: each DBG net has one 1k to an LED anode
     for i in range(8):

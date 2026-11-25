@@ -8587,6 +8587,7 @@
 			(effects
 				(font
 					(size 1.27 1.27)
+					(thickness 0.15)
 				)
 			)
 		)
@@ -8598,6 +8599,7 @@
 			(effects
 				(font
 					(size 1.27 1.27)
+					(thickness 0.15)
 				)
 			)
 		)
@@ -8609,6 +8611,7 @@
 			(effects
 				(font
 					(size 1.27 1.27)
+					(thickness 0.15)
 				)
 			)
 		)
@@ -8620,6 +8623,7 @@
 			(effects
 				(font
 					(size 1.27 1.27)
+					(thickness 0.15)
 				)
 			)
 		)
@@ -8631,6 +8635,7 @@
 			(effects
 				(font
 					(size 1.27 1.27)
+					(thickness 0.15)
 				)
 			)
 		)
@@ -10060,7 +10065,7 @@
 				)
 			)
 		)
-		(property "Value" "10mR"
+		(property "Value" "0R"
 			(at 0 -0.9 180)
 			(layer "F.Fab")
 			(hide yes)
@@ -10106,7 +10111,7 @@
 				)
 			)
 		)
-		(property "Note" "card 3.3 V current shunt (M14): 10 mV/A; Kelvin-connect TP +3V3_REG and TP +3V3_CARD to its pads"
+		(property "Note" "0R link (hand fit); fit the 10mR shunt C393072 instead for M14: 10 mV/A across TP +3V3_REG / TP +3V3_CARD"
 			(at 0 0 180)
 			(layer "F.SilkS")
 			(hide yes)
@@ -10118,7 +10123,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C393072"
+		(property "LCSC" "C556651"
 			(at 0 0 180)
 			(layer "F.SilkS")
 			(hide yes)
@@ -10130,7 +10135,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "TA-I"
+		(property "Manufacturer" "Milliohm"
 			(at 0 0 180)
 			(layer "F.SilkS")
 			(hide yes)
@@ -10142,7 +10147,7 @@
 				)
 			)
 		)
-		(property "MPN" "RLP25FEGMR010"
+		(property "MPN" "HoT2512D-3W-0R"
 			(at 0 0 180)
 			(layer "F.SilkS")
 			(hide yes)
@@ -10154,7 +10159,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "hand"
 			(at 0 0 180)
 			(layer "F.SilkS")
 			(hide yes)
@@ -35875,7 +35880,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "hand"
 			(at 0 0 0)
 			(layer "F.SilkS")
 			(hide yes)
@@ -38495,7 +38500,7 @@
 			(justify left top)
 		)
 	)
-	(gr_text "U2 12V > 3V3\nTOP  C12 R5 R6 R7\nIN   C11 C10 C9\nOUT  C15 C14 C13   L L2\nSHUNT R8 10mR  BLEED R9"
+	(gr_text "U2 12V > 3V3\nTOP  C12 R5 R6 R7\nIN   C11 C10 C9\nOUT  C15 C14 C13   L L2\nLINK R8 0R  BLEED R9"
 		(at 188.125 113.424999 0)
 		(layer "F.SilkS")
 		(uuid "256a0624-d59e-43a4-8967-6d5e625c22a4")

@@ -75,14 +75,15 @@ SRC = {
     ("3.3uH", FP["L0630"]): ("C167219", "Changjiang", "FXL0630-3R3-M", "extended"),
     ("AO3401A", FP["SOT23"]): ("C15127", "AOS", "AO3401A", "basic"),
     ("1uF", FP["C0603"]): ("C15849", "Samsung", "CL10A105KB8NNNC", "basic"),
-    ("10mR", FP["R2512"]): ("C393072", "TA-I", "RLP25FEGMR010", "extended"),
+    # JLC kind "hand": SMD but fitted by hand (jlc_export puts it on handsolder.csv, not the JLC BOM/CPL)
+    ("0R", FP["R2512"]): ("C556651", "Milliohm", "HoT2512D-3W-0R", "hand"),  # link; 10mR shunt C393072 for M14
     ("10k", FP["R0603"]): ("C25804", "UNI-ROYAL", "0603WAF1002T5E", "basic"),
     ("47k", FP["R0603"]): ("C25819", "UNI-ROYAL", "0603WAF4702T5E", "basic"),
     ("1k", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
     ("1k0", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
     ("470R", FP["R0805"]): ("C17710", "UNI-ROYAL", "0805W8F4700T5E", "basic"),
     ("10k", FP["RN4"]): ("C29718", "UNI-ROYAL", "4D03WGJ0103T5E", "basic"),     # AGP PU range 4k-16k
-    ("SMBJ15A", FP["SMB"]): ("C113988", "MDD", "SMBJ15A", "extended"),
+    ("SMBJ15A", FP["SMB"]): ("C113988", "MDD", "SMBJ15A", "hand"),
     ("SS14", FP["SMA"]): ("C2480", "MDD", "SS14", "basic"),
     ("1N4148W", FP["SOD123"]): ("C81598", "Semtech", "1N4148W", "basic"),
     ("2N7002", FP["SOT23"]): ("C8545", "CJ", "2N7002", "basic"),
@@ -206,8 +207,8 @@ def circuit():
     BUCK("U1", "L1", "+5V", "56k", "+12V_IN", "U1 EN pull-up (EN has ~245k internal pull-down)")
     BUCK("U2", "L2", "+3V3_REG", "33k", "+5V", "U2 EN from +5V: 3.3 V comes up after 5 V (spec 4.3)")
     C("+5V", "GND", "10uF", b, FP["C0805"], note="card 5 V bulk")
-    R("+3V3_REG", "+3V3_CARD", "10mR", b, FP["R2512"],
-      note="card 3.3 V current shunt (M14): 10 mV/A; Kelvin-connect TP +3V3_REG and TP +3V3_CARD to its pads")
+    R("+3V3_REG", "+3V3_CARD", "0R", b, FP["R2512"],
+      note="0R link (hand fit); fit the 10mR shunt C393072 instead for M14: 10 mV/A across TP +3V3_REG / TP +3V3_CARD")
     R("+3V3_CARD", "GND", "470R", b, FP["R0805"], note="bleed, spec 4.5")
     LED("+5V", "1k5", b)
     retired("R"), retired("D")              # Rev 3.6: +5V_CARD LED (R11, D4) gone with the card switch
