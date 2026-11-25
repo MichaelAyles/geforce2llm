@@ -640,10 +640,6 @@
       },
       {
         "netclass": "PWR_5V",
-        "pattern": "/+5V_CARD"
-      },
-      {
-        "netclass": "PWR_5V",
         "pattern": "/NANO_VSYS*"
       },
       {

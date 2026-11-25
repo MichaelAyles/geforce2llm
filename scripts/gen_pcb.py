@@ -58,7 +58,7 @@ NET_CLASSES = [  # spec 7.2. name, track, clearance, via dia, via drill, pattern
     ("CLK", 0.25, 0.5, 0.6, 0.3, ["AGP_CLK", "AGP_CLK_CARD"]),
     ("PWR_3V3", 2.0, 0.25, 0.8, 0.4, ["+3V3_CARD", "+3V3_REG"]),
     ("PWR_12V", 1.5, 0.3, 0.8, 0.4, ["+12V_*"]),
-    ("PWR_5V", 1.0, 0.25, 0.8, 0.4, ["+5V", "+5V_CARD", "NANO_VSYS*"]),
+    ("PWR_5V", 1.0, 0.25, 0.8, 0.4, ["+5V", "NANO_VSYS*"]),
     ("BUS", 0.2, 0.2, 0.6, 0.3, ["AGP_*"]),
 ]
 FAB_RULES = dict(min_clearance=0.15, min_track_width=0.15, min_through_hole_diameter=0.3,

@@ -5,9 +5,9 @@
 
 System python3 (pcbnew). Each block is its own PCB group, so it can be moved as one in pcbnew:
   auto_labels_rail   rail LEDs, their resistors, their labels
-  auto_labels_dbg    debug LEDs, their resistors, DBGk labels
+  auto_labels_dbg    debug header J3, debug LEDs, their resistors, DBGk labels
   auto_labels_U1/U2  buck placement legends
-On every run the groups are dissolved, the text they held is deleted and redrawn, the footprints stay
+On every run the groups are emptied, the text they held is deleted and redrawn, the footprints stay
 where they are (so moving a group in pcbnew and rerunning keeps the move). Also:
 - LED references (rail and debug) move to F.Fab: the function label replaces them on silk.
 - Debug LED rows get one even pitch, both rows on the same x.
@@ -57,20 +57,23 @@ def ref_to_fab(f):
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "kicad/geforce2llm.kicad_pcb"
     b = pcbnew.LoadBoard(path)
+    groups = {}
     for g in list(b.Groups()):
         if g.GetName().startswith(GROUP):
             items = list(g.GetItems())
             for it in items:
                 g.RemoveItem(it)
-            b.Remove(g)
             for it in items:
                 if isinstance(it, pcbnew.PCB_TEXT):
                     b.Delete(it)
+            groups[g.GetName()] = g             # emptied and reused: removing a group crashes pcbnew 10
 
     def new_group(name, members=()):
-        g = pcbnew.PCB_GROUP(b)
-        g.SetName(f"{GROUP}_{name}")
-        b.Add(g)
+        g = groups.get(f"{GROUP}_{name}")
+        if g is None:
+            g = pcbnew.PCB_GROUP(b)
+            g.SetName(f"{GROUP}_{name}")
+            b.Add(g)
         for m in members:
             g.AddItem(m)
         return g
@@ -87,7 +90,7 @@ def main():
 
     # ---- rail LEDs
     grp = new_group("rail")
-    rails = [("+12V_IN", "+12V"), ("+5V", "+5V"), ("+5V_CARD", "CARD\n5V"), ("+3V3_CARD", "CARD\n3V3")]
+    rails = [("+12V_IN", "+12V"), ("+5V", "+5V"), ("+3V3_CARD", "CARD\n3V3")]
     for net, label in rails:
         tag = "LED_" + net.strip("+").replace("+", "")
         d = next(f for f in F.values() if f.GetReference().startswith("D") and net_of(f, tag) == tag)
@@ -102,6 +105,7 @@ def main():
 
     # ---- debug LEDs: even pitch, labels where the refs were
     grp = new_group("dbg")
+    grp.AddItem(F["J3"])                   # the debug header moves with its LEDs
     dbg = []
     for k in range(8):
         d = next(f for f in F.values() if f.GetReference().startswith("D") and net_of(f, f"LED_DBG{k}") == f"LED_DBG{k}")

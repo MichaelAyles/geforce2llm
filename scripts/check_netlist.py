@@ -110,20 +110,10 @@ def main():
     r47 = [r for r, p in pg if comps[r]["value"] == "47k" and other_pin_net(r, p) == "GND"]
     check(len(r10) == 1 and len(r47) == 1, f"CARD_PGOOD: 10k series {r10}, 47k pull-down {r47}")
 
-    # 4. CARD_PWR_EN: one 100k to GND, drives exactly one MOSFET gate
-    pe = nets.get("CARD_PWR_EN", [])
-    r100 = [r for r, p in pe if comps[r]["value"] == "100k" and other_pin_net(r, p) == "GND"]
-    gates = [r for r, p in pe if comps[r]["lib"].startswith("Transistor_FET:") and p == "1"]
-    check(len(r100) == 1 and len(gates) == 1, f"CARD_PWR_EN: 100k {r100}, gates {gates}")
-    # card 5 V switch: P-FET Q2 +5V -> +5V_CARD, gate pulled up to +5V, pulled down through 10k by the N-FET
-    check((net_of("Q2", "2"), net_of("Q2", "3")) == ("+5V", "+5V_CARD") and comps["Q2"]["lib"] == "Transistor_FET:AO3401A",
-          "Q2 P-FET source +5V, drain +5V_CARD")
-    g = net_of("Q2", "1")
-    pu = [r for r, p in nets.get(g, []) if comps[r]["value"] == "100k" and other_pin_net(r, p) == "+5V"]
-    ser = [(r, other_pin_net(r, p)) for r, p in nets.get(g, []) if comps[r]["value"] == "10k"]
-    drain = net_of(gates[0], "3") if gates else None
-    check(len(pu) == 1 and len(ser) == 1 and ser[0][1] == drain, f"Q2 gate: pull-up {pu}, series to N-FET drain {ser}")
-    check("K1" not in comps, "relay K1 removed")
+    # 4. no card power switch (Rev 3.6): the slot's 5 V pins are +5V, CARD_PWR_EN is a spare FPGA pin
+    check(not any(r in comps for r in ("K1", "Q1", "Q2", "JP3")), "card switch parts removed")
+    check(net_of("J4", "B2") == "+5V" and net_of("J4", "B3") == "+5V", "slot B2/B3 on +5V")
+    check("+5V_CARD" not in nets and "CARD_PWR_EN" not in nets, "no +5V_CARD / CARD_PWR_EN nets")
     # 3.3 V shunt between U2's output and the card rail
     sh = [r for r, _ in nets.get("+3V3_REG", []) if comps[r]["value"] == "10mR"]
     check(len(sh) == 1 and {net_of(sh[0], "1"), net_of(sh[0], "2")} == {"+3V3_REG", "+3V3_CARD"}, f"3.3 V shunt {sh}")
@@ -152,12 +142,12 @@ def main():
 
     # 8. every FPGA net reaches the Nano pin the pin plan says
     asg = list(csv.DictReader(open(ROOT / "fpga/scenarios" / SCENARIO / "assignment.csv")))
-    for r in asg:
+    for r in (r for r in asg if r["port"] not in ("CARD_PWR_EN",)):     # retired port, pin left spare
         got = net_of("NANO1", f"{r['header']}_{r['header_pin']}")
         check(got == r["port"], f"Nano {r['header']}_{r['header_pin']}: {got!r}, plan says {r['port']!r}")
 
     # 9. regulators: TPS565208 (1 GND, 2 SW, 3 VIN, 4 VFB, 5 EN, 6 VBST), rails, feedback, EN source
-    for u, l, vout, en_src, r1 in (("U1", "L1", "+5V", "+12V_IN", "54k9"), ("U2", "L2", "+3V3_REG", "+5V_CARD", "33k2")):
+    for u, l, vout, en_src, r1 in (("U1", "L1", "+5V", "+12V_IN", "56k"), ("U2", "L2", "+3V3_REG", "+5V", "33k")):
         check(comps[u]["value"] == "TPS565208", f"{u} is TPS565208")
         check((net_of(u, "1"), net_of(u, "3")) == ("GND", "+12V_IN"), f"{u} GND/VIN")
         sw = net_of(u, "2")

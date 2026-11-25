@@ -5,7 +5,8 @@ stubs this script made carry the PCB group "auto_plane_vias" and are replaced on
 
   python3 scripts/plane_vias.py [board]
 
-Plane nets: GND (In1 everywhere, In2 right of the split) and +3V3_CARD (In2 left of the split). For each pad the candidate spots are
+Plane nets: GND (In1 everywhere, In2 right of the split) and +3V3_CARD (In2 left of the split plus the
+tongue to R8): a pad qualifies when an inner-layer zone of its net covers it. For each pad the candidate spots are
 tried in order (away from the part centre first, at increasing distance); the first spot that clears
 every other-net pad, track, via, zone keepout and the board edge by CLEAR wins. Pads with no free spot
 are reported for hand routing.
@@ -21,7 +22,7 @@ VIA_D, VIA_DRILL = 0.6, 0.3
 STUB_W = 0.4
 CLEAR = 0.3                           # >= the widest net-class clearance (PWR 0.25-0.3)
 VIA_GAP = 0.35                        # via edge to same-net via edge (hole-to-hole)
-PLANES = {"/GND": lambda x: True, "/+3V3_CARD": lambda x: x < 152.0}
+PLANE_NETS = ("/GND", "/+3V3_CARD")      # a pad gets a via when it sits inside an inner-layer zone of its net
 
 
 def main():
@@ -38,6 +39,11 @@ def main():
     grp = pcbnew.PCB_GROUP(b)
     grp.SetName(GROUP)
     b.Add(grp)
+
+    inner = [z for z in b.Zones() if z.GetNetname() in PLANE_NETS and z.GetLayer() in (pcbnew.In1_Cu, pcbnew.In2_Cu)]
+
+    def on_plane(net, pos):
+        return any(z.GetNetname() == net and z.Outline().Contains(pos) for z in inner)
 
     edge = b.GetBoardEdgesBoundingBox()
     ex0, ey0, ex1, ey1 = (mm(v) for v in (edge.GetLeft(), edge.GetTop(), edge.GetRight(), edge.GetBottom()))
@@ -87,11 +93,11 @@ def main():
             cy = 110.0                                       # AGP slot: away from the slot centreline
         for p in f.Pads():
             net = p.GetNetname()
-            if net not in PLANES or p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD:
+            if net not in PLANE_NETS or p.GetAttribute() != pcbnew.PAD_ATTRIB_SMD:
+                continue
+            if not on_plane(net, p.GetPosition()):
                 continue
             px, py = mm(p.GetPosition().x), mm(p.GetPosition().y)
-            if not PLANES[net](px):
-                continue
             layer = pcbnew.F_Cu if p.IsOnLayer(pcbnew.F_Cu) else pcbnew.B_Cu
             sx, sy = mm(p.GetBoundingBox().GetWidth()) / 2, mm(p.GetBoundingBox().GetHeight()) / 2
             ax, ay = px - cx, py - cy

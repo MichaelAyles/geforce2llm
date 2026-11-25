@@ -35,7 +35,6 @@ OFFBOARD = [
          mfr="HONGJU", mpn="MR1-110-C5N-BB", qty=1),
     dict(ref="J2 mate", desc="JST XH 2-pin housing + 2 contacts", lcsc="C144401 + 2x C140573",
          mfr="JST", mpn="XHP-2 + SXH-001T-P0.6", qty=1),
-    dict(ref="JP3 cap", desc="2.54 mm jumper cap, 3 A", lcsc="C100114", mfr="BOOMELE", mpn="2.54 closed cap", qty=1),
     dict(ref="H1-H4", desc="M3 x 20 standoffs + screws (legs)", lcsc="", mfr="", mpn="", qty=4),
     dict(ref="DE0-Nano", desc="Terasic DE0-Nano", lcsc="", mfr="Terasic", mpn="P0082", qty=1),
 ]

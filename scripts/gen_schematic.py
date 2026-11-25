@@ -67,8 +67,8 @@ SRC = {
     ("680R", FP["R0603"]): ("C23228", "UNI-ROYAL", "0603WAF6800T5E", "basic"),
     ("100k", FP["R0603"]): ("C25803", "UNI-ROYAL", "0603WAF1003T5E", "basic"),
     ("33R", FP["R0603"]): ("C23140", "UNI-ROYAL", "0603WAF330JT5E", "basic"),
-    ("54k9", FP["R0603"]): ("C23077", "UNI-ROYAL", "0603WAF5492T5E", "basic"),
-    ("33k2", FP["R0603"]): ("C23003", "UNI-ROYAL", "0603WAF3322T5E", "basic"),
+    ("56k", FP["R0603"]): ("C23206", "UNI-ROYAL", "0603WAF5602T5E", "basic"),        # 5.02 V
+    ("33k", FP["R0603"]): ("C4216", "UNI-ROYAL", "0603WAF3302T5E", "basic"),         # 3.27 V
     ("TPS565208", FP["TSOT6"]): ("C2650336", "TI", "TPS565208DDCR", "extended"),
     ("3.3uH", FP["L0630"]): ("C167219", "Changjiang", "FXL0630-3R3-M", "extended"),
     ("AO3401A", FP["SOT23"]): ("C15127", "AOS", "AO3401A", "basic"),
@@ -87,11 +87,12 @@ SRC = {
     "J1": ("C381116", "XKB", "DC-005-5A-2.0", "extended"),
     "F1": ("C151074", "Littelfuse", "01000056Z", "extended"),
     "J2": ("C158012", "JST", "B2B-XH-A(LF)(SN)", "extended"),
-    "JP3": ("C492401", "XFCN", "PZ254V-11-02P", "extended"),
     "J3": ("C492422", "XFCN", "PZ254V-12-10P", "extended"),
     "NANO1": ("C5124634", "BOOMELE", "2.54-2*20P", "extended"),                     # the 2x20 sockets
     FP["TP_LOOP"]: ("C238122", "Keystone", "5001", "extended"),
 }
+# FPGA ports in the pin plan with nothing left to drive (Rev 3.6 removed the card switch): pin left spare.
+RETIRED_PORTS = {"CARD_PWR_EN"}
 # Footprints that hold more than one of the ordered part, plus things bought with a part.
 QTY = {"F1": 2, "NANO1": 2}
 EXTRA = {"F1": "fuse: C63326 Xucheng 5T.3150210000R1, T3.15A 5x20 glass",
@@ -136,6 +137,11 @@ def circuit():
     def ref(prefix):
         n[prefix] += 1
         return f"{prefix}{n[prefix]}"
+
+    def retired(prefix, count=1):
+        """Keep the numbers of parts removed in a later revision free, so every other reference (and its
+        place on the board) stays put."""
+        n[prefix] += count
 
     def R(a, b, val, block, fp=FP["R0603"], dnp=False, note=None):
         P.append(Part(ref("R"), "Device:R", val, fp, {"1": a, "2": b}, block, dnp,
@@ -195,32 +201,21 @@ def circuit():
         R(vout, fb, r1, b, note=f"{u} VFB top; sense VOUT at the output caps")
         R(fb, "GND", "10k", b, note=f"{u} VFB bottom")
 
-    BUCK("U1", "L1", "+5V", "54k9", "+12V_IN", "U1 EN pull-up (EN has ~245k internal pull-down)")
-    BUCK("U2", "L2", "+3V3_REG", "33k2", "+5V_CARD",
-         "U2 EN from +5V_CARD: Q2 switches the 3.3 V rail too (spec 4.7)")
-    C("+5V_CARD", "GND", "10uF", b, FP["C0805"], note="card 5 V bulk")
+    BUCK("U1", "L1", "+5V", "56k", "+12V_IN", "U1 EN pull-up (EN has ~245k internal pull-down)")
+    BUCK("U2", "L2", "+3V3_REG", "33k", "+5V", "U2 EN from +5V: 3.3 V comes up after 5 V (spec 4.3)")
+    C("+5V", "GND", "10uF", b, FP["C0805"], note="card 5 V bulk")
     R("+3V3_REG", "+3V3_CARD", "10mR", b, FP["R2512"],
       note="card 3.3 V current shunt (M14): 10 mV/A; Kelvin-connect TP +3V3_REG and TP +3V3_CARD to its pads")
     R("+3V3_CARD", "GND", "470R", b, FP["R0805"], note="bleed, spec 4.5")
     LED("+5V", "1k5", b)
-    LED("+5V_CARD", "1k5", b)
+    retired("R"), retired("D")              # Rev 3.6: +5V_CARD LED (R11, D4) gone with the card switch
     LED("+3V3_CARD", "680R", b)
-    for net in ("+5V", "+5V_CARD", "+3V3_CARD", "+3V3_REG", "NANO_VSYS", "+12V_CARD"):
-        TP(net, b)
-    FLAG("+5V_CARD", b)
+    for net in ("+5V", None, "+3V3_CARD", "+3V3_REG", "NANO_VSYS", "+12V_CARD"):
+        TP(net, b) if net else retired("TP")   # Rev 3.6: TP6 was +5V_CARD
 
-    # --- 4.7 card 5 V switch (was relay K1)
-    b = "Card power switch (spec 4.7)"
-    P.append(Part("Q2", "Transistor_FET:AO3401A", "AO3401A", FP["SOT23"], {"1": "CARD5V_G", "2": "+5V", "3": "+5V_CARD"}, b,
-                  fields={"Note": "high-side switch, +5V to +5V_CARD; ~60 mohm at Vgs -5 V"}))
-    R("+5V", "CARD5V_G", "100k", b, note="Q2 gate pull-up: card off by default")
-    C("CARD5V_G", "+5V", "1uF", b, note="Q2 soft start with the 10k: ~10 ms turn-on, limits card inrush")
-    R("CARD5V_G", "CARD5V_PD", "10k", b, note="Q2 gate series, sets soft-start time")
-    P.append(Part("Q1", "Transistor_FET:2N7002", "2N7002", FP["SOT23"],
-                  {"1": "CARD_PWR_EN", "2": "GND", "3": "CARD5V_PD"}, b))
-    R("CARD_PWR_EN", "GND", "100k", b, note="keeps the card off while the FPGA is unconfigured")
-    P.append(Part("JP3", "Jumper:Jumper_2_Open", "Q2 bypass (bring-up)", FP["HDR1x2"], {"1": "+5V", "2": "+5V_CARD"}, b,
-                  fields={"Note": "default open; pin header + jumper cap for ~3 A"}))
+    # --- 4.7 card 5 V switch: removed in Rev 3.6. The card's 5 V is +5V itself. Q1, Q2, JP3 and their
+    # R13 R14 R15 C17 numbers stay retired.
+    retired("R", 3), retired("C")
 
     # --- 4.1 / 4.4 12V card and Nano power
     b = "Nano power, card 12V (spec 4.1, 4.4)"
@@ -247,7 +242,7 @@ def circuit():
                 nets[num] = "GND"
             elif r["kind"] == "PWR_OUT":
                 nets[num] = None            # pin 29: Nano 3.3 V, deliberately unconnected
-            elif (h, p) in by_pin:
+            elif (h, p) in by_pin and by_pin[(h, p)]["port"] not in RETIRED_PORTS:
                 nets[num] = by_pin[(h, p)]["port"]
             else:
                 nets[num] = None
@@ -299,7 +294,7 @@ def circuit():
     b = "Slot decoupling (spec 7.4)"
     for pos in (9, 16, 28, 34, 40, 47, 52, 58, 64):
         C("+3V3_CARD", "GND", "100nF", b, note=f"at slot position {pos}")
-    C("+5V_CARD", "GND", "100nF", b, note="at B2/B3")
+    C("+5V", "GND", "100nF", b, note="at B2/B3")
     C("+12V_CARD", "GND", "100nF", b, FP["C0805"], note="at A1")
     C("+3V3_CARD", "GND", "100uF", b, FP["C1210"], note="bulk within 20 mm of the slot")
 
