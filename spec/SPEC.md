@@ -362,7 +362,7 @@ No length matching. At 33 MHz, and at 66 MHz over these distances, it does not m
 
 ### 7.6 Fab
 
-2 layers, 1.6 mm, 1 oz, HASL or ENIG, min track and gap 0.15 mm, min drill 0.3 mm, routed slot per 7.1. Flag the slot explicitly in the order notes so it is not treated as a mistake.
+4 layers (In1 GND, In2 +3V3_CARD/GND), 1.6 mm, 1 oz outer, ENIG (exposed-copper art, soldered slot pads), min track 0.15 mm, gap 0.2 mm, min drill 0.3 mm, routed slot per 7.1. `scripts/fab_export.py` writes the whole package to fab/ (order settings in fab/README.md). Flag the slot explicitly in the order notes so it is not treated as a mistake.
 
 ---
 
