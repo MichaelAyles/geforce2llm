@@ -370,7 +370,7 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
 
 1. Validate `mech/nano_check.pdf` against the real Nano (section 3.1).
 2. Section 3.2 measurements into `measurements.yaml`.
-3. Paper 1:1 check of the slot footprint against the real card, then print `mech/testfit/carrier_testfit_fdm.stl` (`scripts/gen_testfit_stl.py`): fit the sockets and the Nano, push the card through the slot, and check the finger rows land on the pad marks (upper row at the top face, lower row at the bottom face).
+3. Paper 1:1 check of the slot footprint against the real card, then print `mech/testfit/carrier_testfit_fdm.stl` (`scripts/gen_testfit_stl.py`): fit the sockets and the Nano, push the card through the slot, and check the finger rows land on the pad marks (upper row at the top face, lower row at the bottom face). Status 2026-11-25: FDM print done, sockets and Nano fit well; card part pending (no card yet).
 4. Assembly and bring-up.
 
 ### Claude Code

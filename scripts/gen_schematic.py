@@ -41,12 +41,73 @@ FP = dict(
     HDR1x2="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
     HDR2x5="Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical",
     JACK="Connector_BarrelJack:BarrelJack_Horizontal",
-    FUSE="Fuse:Fuseholder_Clip-5x20mm_Keystone_3517_Inline_P23.11x6.76mm_D1.70mm_Horizontal",
+    FUSE="Fuse:Fuseholder_Clip-5x20mm_Littelfuse_100_Inline_P20.50x4.60mm_D1.30mm_Horizontal",
     XH2="Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical",
     TP_LOOP="TestPoint:TestPoint_Loop_D2.50mm_Drill1.0mm", TP_PAD="TestPoint:TestPoint_Pad_D1.0mm",
     M3="MountingHole:MountingHole_3.2mm_M3",
     NANO="geforce2llm:DE0-Nano_Carrier_PROVISIONAL", SLOT="geforce2llm:AGP_Slot_PROVISIONAL",
 )
+
+
+# ---------------------------------------------------------------- sourcing (JLCPCB / LCSC)
+# Checked 2026-11-25 with scripts/lcsc_lookup.py. "basic" parts carry no JLC loading fee; each extended
+# part type costs ~$3 to load. Keyed by (value, footprint) for passives, by ref for one-offs.
+# (lcsc, manufacturer, mpn, jlc library type)
+SRC = {
+    ("100nF", FP["C0603"]): ("C14663", "YAGEO", "CC0603KRX7R9BB104", "basic"),
+    ("100nF", FP["C0805"]): ("C49678", "YAGEO", "CC0805KRX7R9BB104", "basic"),
+    ("10uF 25V", FP["C1206"]): ("C13585", "Samsung", "CL31A106KBHNNNE", "basic"),   # 50 V part
+    ("10uF", FP["C0805"]): ("C15850", "Samsung", "CL21A106KAYNNNE", "basic"),
+    ("22uF", FP["C1206"]): ("C12891", "Samsung", "CL31A226KAHNNNE", "basic"),
+    ("47uF", FP["C1206"]): ("C96123", "Samsung", "CL31A476MPHNNNE", "basic"),       # 10 V, on 3.3 V
+    ("100uF", FP["C1210"]): ("C49066", "Samsung", "CL32A107MQVNNNE", "extended"),   # 6.3 V, on 3.3 V
+    ("100uF 25V", FP["CP8"]): ("C134705", "Lelon", "SG-101M1EBK-0807", "extended"),
+    ("220uF polymer", FP["CP8"]): ("C160181", "AISHI", "SPZ1EM221F11O00RAXXX", "extended"),
+    ("red", FP["LED"]): ("C2286", "Hubei KENTO", "KT-0603R", "basic"),
+    ("4k7", FP["R0603"]): ("C23162", "UNI-ROYAL", "0603WAF4701T5E", "basic"),
+    ("1k5", FP["R0603"]): ("C22843", "UNI-ROYAL", "0603WAF1501T5E", "basic"),
+    ("680R", FP["R0603"]): ("C23228", "UNI-ROYAL", "0603WAF6800T5E", "basic"),
+    ("100k", FP["R0603"]): ("C25803", "UNI-ROYAL", "0603WAF1003T5E", "basic"),
+    ("33R", FP["R0603"]): ("C23140", "UNI-ROYAL", "0603WAF330JT5E", "basic"),
+    ("10k", FP["R0603"]): ("C25804", "UNI-ROYAL", "0603WAF1002T5E", "basic"),
+    ("47k", FP["R0603"]): ("C25819", "UNI-ROYAL", "0603WAF4702T5E", "basic"),
+    ("1k", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
+    ("1k0", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
+    ("470R", FP["R0805"]): ("C17710", "UNI-ROYAL", "0805W8F4700T5E", "basic"),
+    ("8k2", FP["RN4"]): ("C728930", "YAGEO", "YC164-FR-078K2L", "extended"),
+    ("SMBJ15A", FP["SMB"]): ("C113988", "MDD", "SMBJ15A", "extended"),
+    ("SS14", FP["SMA"]): ("C2480", "MDD", "SS14", "basic"),
+    ("1N4148W", FP["SOD123"]): ("C81598", "Semtech", "1N4148W", "basic"),
+    ("2N7002", FP["SOT23"]): ("C8545", "CJ", "2N7002", "basic"),
+    "J1": ("C381116", "XKB", "DC-005-5A-2.0", "extended"),
+    "F1": ("C151074", "Littelfuse", "01000056Z", "extended"),
+    "J2": ("C158012", "JST", "B2B-XH-A(LF)(SN)", "extended"),
+    "K1": ("C688861", "Ningbo Songle", "SRD-05VDC-SL-A", "extended"),
+    "JP3": ("C492401", "XFCN", "PZ254V-11-02P", "extended"),
+    "J3": ("C492422", "XFCN", "PZ254V-12-10P", "extended"),
+    "NANO1": ("C5124634", "BOOMELE", "2.54-2*20P", "extended"),                     # the 2x20 sockets
+    FP["TP_LOOP"]: ("C238122", "Keystone", "5001", "extended"),
+}
+# Footprints that hold more than one of the ordered part, plus things bought with a part.
+QTY = {"F1": 2, "NANO1": 2}
+EXTRA = {"F1": "fuse: C63326 Xucheng 5T.3150210000R1, T3.15A 5x20 glass",
+         "NANO1": "2x20 female sockets, 8.5 mm; the DE0-Nano itself is from Terasic",
+         "J2": "mate: C144401 XHP-2 + 2x C140573 SXH-001T-P0.6; SW1 rocker e.g. C268222 HONGJU MR1-110-C5N-BB"}
+
+
+def add_sourcing(P):
+    """Attach LCSC / Manufacturer / MPN fields (hidden) from SRC. Parts with no entry get none, and
+    jlc_export.py lists them as unsourced."""
+    for p in P:
+        s = SRC.get(p.ref) or SRC.get((p.value, p.fp)) or SRC.get(p.fp)
+        if not s or p.dnp:
+            continue
+        lcsc, mfr, mpn, kind = s
+        p.fields.update({"LCSC": lcsc, "Manufacturer": mfr, "MPN": mpn, "JLC": kind})
+        if p.ref in QTY:
+            p.fields["Qty"] = str(QTY[p.ref])
+        if p.ref in EXTRA:
+            p.fields["Order note"] = EXTRA[p.ref]
 
 
 # ---------------------------------------------------------------- circuit description
@@ -80,7 +141,7 @@ def circuit():
         P.append(Part(ref("C"), "Device:C_Polarized" if pol else "Device:C", val, fp, {"1": a, "2": b}, block,
                       fields={"Note": note} if note else None))
 
-    def LED(net, rval, block, colour="green"):
+    def LED(net, rval, block, colour="red"):
         mid = f"LED_{net.strip('+').replace('+', '')}"
         R(net, mid, rval, block)
         P.append(Part(ref("D"), "Device:LED", colour, FP["LED"], {"2": mid, "1": "GND"}, block))
@@ -95,8 +156,8 @@ def circuit():
     # --- 4.2 input stage
     b = "Power input (spec 4.2)"
     P.append(Part("J1", "Connector:Barrel_Jack", "12V 5.5/2.1mm (M11)", FP["JACK"], {"1": "+12V_RAW", "2": "GND"}, b,
-                  fields={"Note": "pin 1 = centre, centre positive: confirm against jack datasheet and M11"}))
-    P.append(Part("F1", "Device:Fuse", "3.15A", FP["FUSE"], {"1": "+12V_RAW", "2": "+12V_FUSED"}, b))
+                  fields={"Note": "pin 1 = centre, centre positive: confirm against jack datasheet and M11; check DC-005 pins fit BarrelJack_Horizontal"}))
+    P.append(Part("F1", "Device:Fuse", "T3.15A 5x20", FP["FUSE"], {"1": "+12V_RAW", "2": "+12V_FUSED"}, b))
     P.append(Part("J2", "Connector_Generic:Conn_01x02", "SW1 rocker, 3A @ 12V (off-board)", FP["XH2"],
                   {"1": "+12V_FUSED", "2": "+12V_IN"}, b))
     n["D"] += 1
@@ -120,8 +181,8 @@ def circuit():
     P.append(Part("U2", "Regulator_Linear:L7805", "5V->3.3V SMPS module, 78xx pinout", FP["TO220"],
                   {"1": "+5V_CARD", "2": "GND", "3": "+3V3_CARD"}, b, fields={"Note": "drop-in module; rating per M14"}))
     C("+5V_CARD", "GND", "10uF", b, FP["C0805"], note="U2 input")
-    C("+3V3_CARD", "GND", "47uF", b, FP["C1210"])
-    C("+3V3_CARD", "GND", "47uF", b, FP["C1210"])
+    C("+3V3_CARD", "GND", "47uF", b, FP["C1206"])
+    C("+3V3_CARD", "GND", "47uF", b, FP["C1206"])
     C("+3V3_CARD", "GND", "220uF polymer", b, FP["CP8"], pol=True, note="drop if over U2 max capacitive load (M14)")
     R("+3V3_CARD", "GND", "470R", b, FP["R0805"], note="bleed, spec 4.5")
     LED("+5V", "1k5", b)
@@ -226,6 +287,7 @@ def circuit():
     for note in ("leg", "leg", "leg", "leg", "card support bracket (M9)"):
         n["H"] += 1
         P.append(Part(f"H{n['H']}", "Mechanical:MountingHole", "M3", FP["M3"], {}, b, fields={"Note": note}))
+    add_sourcing(P)
     return P
 
 
@@ -351,7 +413,7 @@ def write(parts):
         ref_y = oy - it.y1 + 4 - 1.27
         val_y = oy - it.y0 - 4 + 2.54
         out.append(f'\t(symbol (lib_id {q(p.lib_id)}) (at {ox:.2f} {oy:.2f} 0) (unit {p.unit})\n'
-                   f'\t\t(exclude_from_sim no) (in_bom {"no" if p.ref.startswith(("#", "H", "TP")) or p.dnp or p.lib_id.startswith("Jumper:SolderJumper") else "yes"})'
+                   f'\t\t(exclude_from_sim no) (in_bom {"no" if p.ref.startswith(("#", "H")) or p.fp in (FP["TP_PAD"], FP["SLOT"]) or p.dnp or p.lib_id.startswith("Jumper:SolderJumper") else "yes"})'
                    f' (on_board {"no" if p.ref.startswith("#") else "yes"}) (dnp {"yes" if p.dnp else "no"})\n'
                    f'\t\t(uuid "{U(p.ref, p.unit)}")\n')
         hide_ref = " (hide yes)" if p.ref.startswith("#") else ""

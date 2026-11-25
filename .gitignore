@@ -18,3 +18,4 @@ fpga/larsen/incremental_db/
 fpga/larsen/output_files/
 fpga/larsen/*.qpf
 fpga/larsen/*.qws
+fab/
