@@ -143,6 +143,10 @@
         "pattern": "/+3V3_CARD"
       },
       {
+        "netclass": "PWR_3V3",
+        "pattern": "/+3V3_REG"
+      },
+      {
         "netclass": "PWR_12V",
         "pattern": "/+12V_*"
       },

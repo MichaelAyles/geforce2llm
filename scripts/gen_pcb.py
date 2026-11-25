@@ -56,7 +56,7 @@ KEEPOUT_BACK_SIDE = 6.0        # spec 7.5: back face side (side A)
 
 NET_CLASSES = [  # spec 7.2. name, track, clearance, via dia, via drill, patterns
     ("CLK", 0.25, 0.5, 0.6, 0.3, ["AGP_CLK", "AGP_CLK_CARD"]),
-    ("PWR_3V3", 2.0, 0.25, 0.8, 0.4, ["+3V3_CARD"]),
+    ("PWR_3V3", 2.0, 0.25, 0.8, 0.4, ["+3V3_CARD", "+3V3_REG"]),
     ("PWR_12V", 1.5, 0.3, 0.8, 0.4, ["+12V_*"]),
     ("PWR_5V", 1.0, 0.25, 0.8, 0.4, ["+5V", "+5V_CARD", "NANO_VSYS*"]),
     ("BUS", 0.2, 0.2, 0.6, 0.3, ["AGP_*"]),
@@ -263,7 +263,7 @@ def main():
         add_line(b, max(cx0, x0), yy, min(cx1, x1), yy, D, 0.15)
         add_line(b, min(cx1, x1), cy, min(cx1, x1), yy, D, 0.15)
         add_text(b, f"keep-out {dist:g} mm, {label} (spec 7.5)", x0 + 6, yy - (1.5 if side < 0 else -1.5) * 1, D, 1.0)
-    add_text(b, "Power section here: U1/U2 bucks, jack, fuse, relay, bulk caps (spec 7.5)", hcx + 66, cy + comp * 40, D, 1.2)
+    add_text(b, "Power section here: U1/U2 bucks, jack, fuse, card switch, bulk caps (spec 7.5)", hcx + 66, cy + comp * 40, D, 1.2)
 
     # ---- staging area: everything else, grouped by schematic block, right of the board
     sx, sy = x1 + 15, y0

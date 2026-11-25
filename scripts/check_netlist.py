@@ -115,14 +115,24 @@ def main():
     r100 = [r for r, p in pe if comps[r]["value"] == "100k" and other_pin_net(r, p) == "GND"]
     gates = [r for r, p in pe if comps[r]["lib"].startswith("Transistor_FET:") and p == "1"]
     check(len(r100) == 1 and len(gates) == 1, f"CARD_PWR_EN: 100k {r100}, gates {gates}")
-    # relay: K1 contacts between +5V and +5V_CARD; coil between +5V and the MOSFET drain; flyback present
-    check(net_of("K1", "1") == "+5V" and net_of("K1", "3") == "+5V_CARD", "K1 contacts not +5V -> +5V_CARD")
-    coil = {net_of("K1", "5"), net_of("K1", "2")}
+    # card 5 V switch: P-FET Q2 +5V -> +5V_CARD, gate pulled up to +5V, pulled down through 10k by the N-FET
+    check((net_of("Q2", "2"), net_of("Q2", "3")) == ("+5V", "+5V_CARD") and comps["Q2"]["lib"] == "Transistor_FET:AO3401A",
+          "Q2 P-FET source +5V, drain +5V_CARD")
+    g = net_of("Q2", "1")
+    pu = [r for r, p in nets.get(g, []) if comps[r]["value"] == "100k" and other_pin_net(r, p) == "+5V"]
+    ser = [(r, other_pin_net(r, p)) for r, p in nets.get(g, []) if comps[r]["value"] == "10k"]
     drain = net_of(gates[0], "3") if gates else None
-    check(coil == {"+5V", drain}, f"K1 coil nets {coil}, MOSFET drain {drain}")
-    fly = [r for r, p in nets.get(drain or "", []) if comps[r]["lib"] in ("Device:D", "Diode:1N4148W") and p == "2"
-           and net_of(r, "1") == "+5V"]
-    check(len(fly) == 1, f"K1 flyback diode: {fly}")
+    check(len(pu) == 1 and len(ser) == 1 and ser[0][1] == drain, f"Q2 gate: pull-up {pu}, series to N-FET drain {ser}")
+    check("K1" not in comps, "relay K1 removed")
+    # 3.3 V shunt between U2's output and the card rail
+    sh = [r for r, _ in nets.get("+3V3_REG", []) if comps[r]["value"] == "10mR"]
+    check(len(sh) == 1 and {net_of(sh[0], "1"), net_of(sh[0], "2")} == {"+3V3_REG", "+3V3_CARD"}, f"3.3 V shunt {sh}")
+    # debug LEDs: each DBG net has one 1k to an LED anode
+    for i in range(8):
+        lr = [r for r, p in nets.get(f"DBG{i}", []) if comps[r]["value"] == "1k"]
+        an = other_pin_net(lr[0], [p for r, p in nets[f"DBG{i}"] if r == lr[0]][0]) if len(lr) == 1 else None
+        led = [r for r, p in nets.get(an or "", []) if comps[r]["lib"] == "Device:LED" and p == "2"]
+        check(len(lr) == 1 and len(led) == 1, f"DBG{i} LED: {lr} {led}")
 
     # 5. AGP_RST_N exactly one 1k to GND
     rst = [r for r, p in nets.get("AGP_RST_N", []) if comps[r]["value"] == "1k" and other_pin_net(r, p) == "GND"]
@@ -147,7 +157,7 @@ def main():
         check(got == r["port"], f"Nano {r['header']}_{r['header_pin']}: {got!r}, plan says {r['port']!r}")
 
     # 9. regulators: TPS565208 (1 GND, 2 SW, 3 VIN, 4 VFB, 5 EN, 6 VBST), rails, feedback, EN source
-    for u, l, vout, en_src, r1 in (("U1", "L1", "+5V", "+12V_IN", "54k9"), ("U2", "L2", "+3V3_CARD", "+5V_CARD", "33k2")):
+    for u, l, vout, en_src, r1 in (("U1", "L1", "+5V", "+12V_IN", "54k9"), ("U2", "L2", "+3V3_REG", "+5V_CARD", "33k2")):
         check(comps[u]["value"] == "TPS565208", f"{u} is TPS565208")
         check((net_of(u, "1"), net_of(u, "3")) == ("GND", "+12V_IN"), f"{u} GND/VIN")
         sw = net_of(u, "2")

@@ -29,7 +29,7 @@ SCH = KDIR / f"{PROJECT}.kicad_sch"
 GRID = 2.54
 
 FP = dict(
-    R0603="Resistor_SMD:R_0603_1608Metric", R0805="Resistor_SMD:R_0805_2012Metric",
+    R0603="Resistor_SMD:R_0603_1608Metric", R0805="Resistor_SMD:R_0805_2012Metric", R2512="Resistor_SMD:R_2512_6332Metric",
     C0603="Capacitor_SMD:C_0603_1608Metric", C0805="Capacitor_SMD:C_0805_2012Metric",
     C1206="Capacitor_SMD:C_1206_3216Metric", C1210="Capacitor_SMD:C_1210_3225Metric",
     CP8="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm", RN4="Resistor_SMD:R_Array_Convex_4x0603",
@@ -71,6 +71,9 @@ SRC = {
     ("33k2", FP["R0603"]): ("C23003", "UNI-ROYAL", "0603WAF3322T5E", "basic"),
     ("TPS565208", FP["TSOT6"]): ("C2650336", "TI", "TPS565208DDCR", "extended"),
     ("3.3uH", FP["L0630"]): ("C167219", "Changjiang", "FXL0630-3R3-M", "extended"),
+    ("AO3401A", FP["SOT23"]): ("C15127", "AOS", "AO3401A", "basic"),
+    ("1uF", FP["C0603"]): ("C15849", "Samsung", "CL10A105KB8NNNC", "basic"),
+    ("10mR", FP["R2512"]): ("C393072", "TA-I", "RLP25FEGMR010", "extended"),
     ("10k", FP["R0603"]): ("C25804", "UNI-ROYAL", "0603WAF1002T5E", "basic"),
     ("47k", FP["R0603"]): ("C25819", "UNI-ROYAL", "0603WAF4702T5E", "basic"),
     ("1k", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
@@ -84,7 +87,6 @@ SRC = {
     "J1": ("C381116", "XKB", "DC-005-5A-2.0", "extended"),
     "F1": ("C151074", "Littelfuse", "01000056Z", "extended"),
     "J2": ("C158012", "JST", "B2B-XH-A(LF)(SN)", "extended"),
-    "K1": ("C688861", "Ningbo Songle", "SRD-05VDC-SL-A", "extended"),
     "JP3": ("C492401", "XFCN", "PZ254V-11-02P", "extended"),
     "J3": ("C492422", "XFCN", "PZ254V-12-10P", "extended"),
     "NANO1": ("C5124634", "BOOMELE", "2.54-2*20P", "extended"),                     # the 2x20 sockets
@@ -194,28 +196,30 @@ def circuit():
         R(fb, "GND", "10k", b, note=f"{u} VFB bottom")
 
     BUCK("U1", "L1", "+5V", "54k9", "+12V_IN", "U1 EN pull-up (EN has ~245k internal pull-down)")
-    BUCK("U2", "L2", "+3V3_CARD", "33k2", "+5V_CARD",
-         "U2 EN from +5V_CARD: K1 switches the 3.3 V rail too (spec 4.7)")
+    BUCK("U2", "L2", "+3V3_REG", "33k2", "+5V_CARD",
+         "U2 EN from +5V_CARD: Q2 switches the 3.3 V rail too (spec 4.7)")
     C("+5V_CARD", "GND", "10uF", b, FP["C0805"], note="card 5 V bulk")
+    R("+3V3_REG", "+3V3_CARD", "10mR", b, FP["R2512"],
+      note="card 3.3 V current shunt (M14): 10 mV/A; Kelvin-connect TP +3V3_REG and TP +3V3_CARD to its pads")
     R("+3V3_CARD", "GND", "470R", b, FP["R0805"], note="bleed, spec 4.5")
     LED("+5V", "1k5", b)
     LED("+5V_CARD", "1k5", b)
     LED("+3V3_CARD", "680R", b)
-    for net in ("+5V", "+5V_CARD", "+3V3_CARD", "NANO_VSYS", "+12V_CARD"):
+    for net in ("+5V", "+5V_CARD", "+3V3_CARD", "+3V3_REG", "NANO_VSYS", "+12V_CARD"):
         TP(net, b)
     FLAG("+5V_CARD", b)
 
-    # --- 4.7 relay
-    b = "Card power relay (spec 4.7)"
-    P.append(Part("K1", "Relay:SANYOU_SRD_Form_A", "SRD-05VDC-SL-A (5V coil, 10A)", FP["RELAY"],
-                  {"5": "+5V", "2": "K1_COIL_LO", "1": "+5V", "3": "+5V_CARD"}, b))
-    n["D"] += 1
-    P.append(Part(f"D{n['D']}", "Device:D", "1N4148W", FP["SOD123"], {"1": "+5V", "2": "K1_COIL_LO"}, b,
-                  fields={"Note": "coil flyback"}))
+    # --- 4.7 card 5 V switch (was relay K1)
+    b = "Card power switch (spec 4.7)"
+    P.append(Part("Q2", "Transistor_FET:AO3401A", "AO3401A", FP["SOT23"], {"1": "CARD5V_G", "2": "+5V", "3": "+5V_CARD"}, b,
+                  fields={"Note": "high-side switch, +5V to +5V_CARD; ~60 mohm at Vgs -5 V"}))
+    R("+5V", "CARD5V_G", "100k", b, note="Q2 gate pull-up: card off by default")
+    C("CARD5V_G", "+5V", "1uF", b, note="Q2 soft start with the 10k: ~10 ms turn-on, limits card inrush")
+    R("CARD5V_G", "CARD5V_PD", "10k", b, note="Q2 gate series, sets soft-start time")
     P.append(Part("Q1", "Transistor_FET:2N7002", "2N7002", FP["SOT23"],
-                  {"1": "CARD_PWR_EN", "2": "GND", "3": "K1_COIL_LO"}, b))
-    R("CARD_PWR_EN", "GND", "100k", b, note="keeps K1 open while the FPGA is unconfigured")
-    P.append(Part("JP3", "Jumper:Jumper_2_Open", "K1 bypass (bring-up)", FP["HDR1x2"], {"1": "+5V", "2": "+5V_CARD"}, b,
+                  {"1": "CARD_PWR_EN", "2": "GND", "3": "CARD5V_PD"}, b))
+    R("CARD_PWR_EN", "GND", "100k", b, note="keeps the card off while the FPGA is unconfigured")
+    P.append(Part("JP3", "Jumper:Jumper_2_Open", "Q2 bypass (bring-up)", FP["HDR1x2"], {"1": "+5V", "2": "+5V_CARD"}, b,
                   fields={"Note": "default open; pin header + jumper cap for ~3 A"}))
 
     # --- 4.1 / 4.4 12V card and Nano power
@@ -256,6 +260,9 @@ def circuit():
     jn = {str(i + 1): r["port"] for i, r in enumerate(dbg)}
     jn.update({"9": "GND", "10": "GND"})
     P.append(Part("J3", "Connector_Generic:Conn_02x05_Odd_Even", "Debug (8 x JA spare)", FP["HDR2x5"], jn, b))
+    for r in dbg:
+        R(r["port"], f"LED_{r['port']}", "1k", b, note=f"{r['port']} activity LED; ~1.3 mA load on the debug pin")
+        P.append(Part(ref("D"), "Device:LED", "red", FP["LED"], {"2": f"LED_{r['port']}", "1": "GND"}, b))
 
     # --- AGP slot
     b = "AGP slot (spec 5)"
