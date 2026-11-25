@@ -299,7 +299,7 @@ def circuit():
     C("+3V3_CARD", "GND", "100uF", b, FP["C1210"], note="bulk within 20 mm of the slot")
 
     b = "Mechanical (spec 7.5)"
-    for note in ("leg", "leg", "leg", "leg", "card support bracket (M9)"):
+    for note in ("leg", "leg", "leg", "leg"):          # H5 (card support) dropped Rev 3.6: bracket TBD off-board
         n["H"] += 1
         P.append(Part(f"H{n['H']}", "Mechanical:MountingHole", "M3", FP["M3"], {}, b, fields={"Note": note}))
     add_sourcing(P)

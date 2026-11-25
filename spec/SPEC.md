@@ -356,7 +356,7 @@ No length matching. At 33 MHz, and at 66 MHz over these distances, it does not m
 - On the card's component face side: nothing taller than 3 mm within 25 mm of the card plane. On the back face: within 6 mm.
 - Bucks, inductors, jack, switch, bulk caps: all at the far end of the board from the Nano, and off to one side of the card plane.
 - Pull-up arrays: between the slot and the sockets if M1 leaves room, otherwise just outside the sockets on the same nets.
-- Card support: one M3 hole positioned for an L-bracket to a card mounting feature (M9). The solder joints must not carry the card's weight or any leverage from the VGA cable. Add a second support at the far end of the card if it overhangs.
+- Card support: no dedicated hole on this revision (H5 dropped in Rev 3.6); support the card from the leg holes or an external bracket (M9). The solder joints must not carry the card's weight or any leverage from the VGA cable. Add a second support at the far end of the card if it overhangs.
 - Four M3 corner holes for legs. Leg length = Nano stack depth below the carrier + 5 mm.
 - If the card's bracket is left on, the carrier edge at the pin 1 end must stop short of it. Otherwise remove the bracket.
 

@@ -9,7 +9,7 @@ Placed (spec 2, 6, 7.5):
   * NANO1 and J4 (slot) exactly as the pin plan assumes (preview_board.place_core). LOCKED.
   * Outline: 180 x 100 mm (spec 2 target), 3 mm corner radius. The slot line runs along x; the Nano end is
     at -x, the power end at +x past the end of a short AGP card. Final size comes from M9.
-  * H1..H4 M3 leg holes in the corners. LOCKED. H5 (card support, M9) is staged, position unknown.
+  * H1..H4 M3 leg holes in the corners. LOCKED. (H5, the card-support hole, was dropped in Rev 3.6.)
   * J1 barrel jack and J2 switch header on the +x edge, card back-face side (-y).
   * J3 debug header on the -y side next to the GPIO-1 (JA) header, clear of the card.
 Everything else is staged to the right of the board, grouped by schematic block, for hand placement.
