@@ -148,12 +148,13 @@ def write_footprint(g, name, provisional):
     s.append('\t(attr through_hole)\n')
     # Nano outline and its keep-out, bottom side
     s.append(fp_rect(-W / 2, -H / 2, W / 2, H / 2, "B.Fab"))
-    s.append(fp_rect(-W / 2 - 0.5, -H / 2 - 0.5, W / 2 + 0.5, H / 2 + 0.5, "B.CrtYd", 0.05))
+    # No whole-Nano courtyard: the Nano hangs ~11 mm below the carrier (M4), so low parts on B.Cu and the
+    # card tab may sit over it (spec 2, 7.5). The courtyards are the sockets and standoffs, which touch.
     s.append(fp_rect(-W / 2, -H / 2, W / 2, H / 2, "Dwgs.User", 0.1))
     s.append(fp_text("DE0-Nano outline (hangs below)", 0, 6.0, "Dwgs.User", 1.0))
     if provisional:
         s.append(fp_text(f"PROVISIONAL geometry from {provisional}: M1-M3 not validated", 0, 0, "F.Fab", 1.2))
-        s.append(fp_text("PROVISIONAL", 0, 2.5, "F.SilkS", 1.5))
+        s.append(fp_text("PROVISIONAL", W / 2 - 13.0, 9.0, "F.SilkS", 1.5))   # clear of the slot at y = 0
     # socket bodies (bottom) and silk on both sides
     for h in (0, 1):
         x1, y1, x2, y2 = header_box(pins, h)
@@ -171,7 +172,7 @@ def write_footprint(g, name, provisional):
             s.append(fp_line(tx, py - 0.6, tx + dx * 0.9, py, layer, 0.15))
             s.append(fp_line(tx, py + 0.6, tx + dx * 0.9, py, layer, 0.15))
         cy = (y1 + y2) / 2
-        lab_y = cy + (3.2 if cy > 0 else -3.2)
+        lab_y = cy + (3.7 if cy > 0 else -3.7)
         s.append(fp_text(f"GPIO-{h} (JP{h + 1}) pin 1", px + dx * 7.0, lab_y, "F.SilkS", 1.0))
         s.append(fp_text(f"GPIO-{h} (JP{h + 1})", (x1 + x2) / 2, lab_y, "B.SilkS", 1.0, mirror=True))
     # holes for M3 standoffs at the Nano's holes; Nano's own hole on Fab

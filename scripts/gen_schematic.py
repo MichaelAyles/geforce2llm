@@ -351,7 +351,7 @@ def write(parts):
         ref_y = oy - it.y1 + 4 - 1.27
         val_y = oy - it.y0 - 4 + 2.54
         out.append(f'\t(symbol (lib_id {q(p.lib_id)}) (at {ox:.2f} {oy:.2f} 0) (unit {p.unit})\n'
-                   f'\t\t(exclude_from_sim no) (in_bom {"no" if p.ref.startswith(("#", "H", "TP")) or p.dnp else "yes"})'
+                   f'\t\t(exclude_from_sim no) (in_bom {"no" if p.ref.startswith(("#", "H", "TP")) or p.dnp or p.lib_id.startswith("Jumper:SolderJumper") else "yes"})'
                    f' (on_board {"no" if p.ref.startswith("#") else "yes"}) (dnp {"yes" if p.dnp else "no"})\n'
                    f'\t\t(uuid "{U(p.ref, p.unit)}")\n')
         hide_ref = " (hide yes)" if p.ref.startswith("#") else ""
@@ -377,9 +377,16 @@ def write(parts):
 
 
 def write_project():
-    (KDIR / f"{PROJECT}.kicad_pro").write_text(
-        '{\n  "meta": {"filename": "%s.kicad_pro", "version": 3},\n'
-        '  "sheets": [["%s", "Root"]],\n  "boards": [],\n  "text_variables": {}\n}\n' % (PROJECT, U("root")))
+    """Write/merge the .kicad_pro: only meta and sheets are ours; keep everything else (net classes and
+    rules from gen_pcb.py, settings KiCad adds when the project is opened)."""
+    path = KDIR / f"{PROJECT}.kicad_pro"
+    pro = json.loads(path.read_text()) if path.exists() else {}
+    pro.setdefault("meta", {})["filename"] = f"{PROJECT}.kicad_pro"
+    pro["meta"].setdefault("version", 3)
+    pro["sheets"] = [[U("root"), "Root"]]
+    pro.setdefault("boards", [])
+    pro.setdefault("text_variables", {})
+    path.write_text(json.dumps(pro, indent=2) + "\n")
     (KDIR / "sym-lib-table").write_text(
         '(sym_lib_table\n  (version 7)\n  (lib (name "geforce2llm")(type "KiCad")(uri "${KIPRJMOD}/lib/geforce2llm.kicad_sym")(options "")(descr "project symbols, generated"))\n)\n')
     (KDIR / "fp-lib-table").write_text(

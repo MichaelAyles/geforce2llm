@@ -26,6 +26,25 @@ OX, OY = 150.0, 100.0
 MARGIN = 4.0
 
 
+def place_core(nano, slot, plan, ox, oy):
+    """Place the Nano (centre at ox, oy) and the slot per the scenario. Shared with gen_pcb.py.
+
+    Returns (slot rotation, header-field centre x, slot line y, datum W x), all in mm on the sheet.
+    """
+    nano.SetOrientationDegrees(0)
+    nano.SetPosition(pcbnew.VECTOR2I_MM(ox, oy))
+    mm = pcbnew.ToMM
+    pads = {p.GetNumber(): p.GetPosition() for p in nano.Pads()}
+    hx = [mm(pads[f"{h}_{n}"].x) for h in (0, 1) for n in range(1, 41)]
+    hy = [mm(pads[f"{h}_{n}"].y) for h in (0, 1) for n in range(1, 41)]
+    cx, cy = (min(hx) + max(hx)) / 2, (min(hy) + max(hy)) / 2
+    rot = 0 if plan["slot_pin1"] == "-x" else 180
+    wx = cx + (-22.0 if rot == 0 else 22.0)
+    slot.SetOrientationDegrees(rot)
+    slot.SetPosition(pcbnew.VECTOR2I_MM(wx, cy))
+    return rot, cx, cy, wx
+
+
 def build(scen, out):
     plan = json.load(open(ROOT / "fpga/scenarios" / scen / "plan.json"))
     if not plan.get("physically_possible", False):
@@ -36,20 +55,11 @@ def build(scen, out):
     b = pcbnew.BOARD()
     nano = pcbnew.FootprintLoad(lib, pick("DE0-Nano_Carrier"))
     nano.SetReference("NANO1")
-    nano.SetPosition(pcbnew.VECTOR2I_MM(OX, OY))
     b.Add(nano)
-    mm = pcbnew.ToMM
-    pads = {p.GetNumber(): p.GetPosition() for p in nano.Pads()}
-    hx = [mm(pads[f"{h}_{n}"].x) for h in (0, 1) for n in range(1, 41)]
-    hy = [mm(pads[f"{h}_{n}"].y) for h in (0, 1) for n in range(1, 41)]
-    cx, cy = (min(hx) + max(hx)) / 2, (min(hy) + max(hy)) / 2
     slot = pcbnew.FootprintLoad(lib, pick("AGP_Slot"))
     slot.SetReference("J4")
-    rot = 0 if plan["slot_pin1"] == "-x" else 180
-    dx = -22.0 if rot == 0 else 22.0
-    slot.SetOrientationDegrees(rot)
-    slot.SetPosition(pcbnew.VECTOR2I_MM(cx + dx, cy))
     b.Add(slot)
+    rot, cx, cy, wx = place_core(nano, slot, plan, OX, OY)
     bb = nano.GetBoundingBox(False)
     bb.Merge(slot.GetBoundingBox(False))
     m = pcbnew.FromMM(MARGIN)
@@ -67,7 +77,7 @@ def build(scen, out):
     t.SetTextSize(pcbnew.VECTOR2I_MM(1.5, 1.5))
     b.Add(t)
     pcbnew.SaveBoard(out, b)
-    print(f"scenario {scen}: slot rot {rot}, W at ({cx + dx - OX:.2f}, {cy - OY:.2f}) mm from the Nano centre")
+    print(f"scenario {scen}: slot rot {rot}, W at ({wx - OX:.2f}, {cy - OY:.2f}) mm from the Nano centre")
     return b, nano, slot, r, rot
 
 

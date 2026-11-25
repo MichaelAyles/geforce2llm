@@ -102,11 +102,36 @@ def preview_3d():
     return out
 
 
+def pcb():
+    """The real board (kicad/geforce2llm.kicad_pcb), if gen_pcb.py has made one: 2D plot and 3D views."""
+    board = KDIR / "geforce2llm.kicad_pcb"
+    if not board.exists():
+        return []
+    out = []
+    with tempfile.TemporaryDirectory() as t:
+        run(["kicad-cli", "pcb", "export", "svg", "--layers", "F.Cu,B.Cu,F.SilkS,Edge.Cuts,Dwgs.User,F.Fab",
+             "--mode-single", "--page-size-mode", "0", "-o", str(pathlib.Path(t) / "pcb.svg"), str(board)])
+        svg = next(pathlib.Path(t).glob("*.svg"))
+        png = OUT / "pcb_2d.png"
+        svg_to_png(svg, png, width=3200)
+        caption(png, ["PCB: red F.Cu, blue B.Cu, yellow F.SilkS, grey Dwgs.User (card plane, keep-outs), "
+                      "Edge.Cuts outline. Parts right of the board are staged for placement."])
+        out.append(png)
+    for name, args in {"pcb_3d_top": ["--side", "top"],
+                       "pcb_3d_iso": ["--side", "top", "--rotate", "-50,0,-30", "--perspective", "--zoom", "0.8"]}.items():
+        png = OUT / f"{name}.png"
+        run(["kicad-cli", "pcb", "render", "-o", str(png), "-w", "1800", "-h", "1100", "--background", "opaque",
+             "--quality", "high", *args, str(board)])
+        caption(png, [f"PCB 3D ({name[7:]}): placed connectors and locked Nano/slot; staged parts float beside the board."])
+        out.append(png)
+    return out
+
+
 def main():
     if not shutil.which("kicad-cli"):
         sys.exit("render_pngs: kicad-cli not found")
     OUT.mkdir(exist_ok=True)
-    made = schematic() + footprints() + preview_3d()
+    made = schematic() + footprints() + preview_3d() + pcb()
     for p in made:
         print("wrote", p.relative_to(ROOT))
 

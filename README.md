@@ -29,6 +29,8 @@ python3 tests/test_agp_pins.py                       # net table counts
 python3 scripts/gen_symbols.py                       # AGP_Slot + DE0-Nano symbols from the CSVs
 python3 scripts/gen_schematic.py                     # kicad/geforce2llm.kicad_sch from the spec + pin plan
 python3 scripts/check_netlist.py                     # exports the netlist with kicad-cli, checks it against the spec
+python3 scripts/gen_pcb.py                           # starting PCB: outline, locked Nano/slot, connectors, rest staged (won't overwrite)
+(cd kicad && kicad-cli pcb drc --schematic-parity geforce2llm.kicad_pcb)
 (cd kicad && kicad-cli sch erc geforce2llm.kicad_sch)
 python3 scripts/render_pngs.py                       # renders/*.png: schematic, every footprint, 3D preview
 .venv/bin/python scripts/gen_testfit_stl.py          # mech/testfit/*.stl printable test-fit plate (+ renders)
