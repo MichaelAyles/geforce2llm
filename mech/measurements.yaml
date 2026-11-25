@@ -121,6 +121,10 @@ M13:
   item: USB plug and boot overhang and height
   value: null
   source: null
+M14:
+  item: Regulator modules (12->5 V and 5->3.3 V) part numbers, pinout, rated current, max capacitive load, height
+  value: null
+  source: null
 slot_pullback:
   value: null
   source: null

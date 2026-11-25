@@ -1,7 +1,7 @@
 {
- "policy": "proposed",
- "ja": 1,
- "slot_pin1": "+x",
+ "policy": "rev3.3",
+ "ja": 0,
+ "slot_pin1": "-x",
  "problems": [
   "side B: 1 crossing pairs; nets involved most: AGP_CLK_CARD (1), AGP_REQ_N (1)"
  ]

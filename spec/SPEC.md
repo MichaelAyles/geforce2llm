@@ -1,4 +1,12 @@
-# DE0-Nano AGP Carrier: Design Spec (Rev 3.2)
+# DE0-Nano AGP Carrier: Design Spec (Rev 3.3)
+
+Rev 3.3 (2026-11-24) changes, from the reference extraction and Quartus pin check (`refs/REPORT.md`, `fpga/QUARTUS_CHECK.md`):
+
+- Power: the two TPS54x31 bucks are replaced by two 7805-pinout TO-220 through-hole footprints (12 V to 5 V, then 5 V to 3.3 V) that take drop-in switching modules. No enable dividers, no UVLO (section 4.3).
+- Card power is switched by one relay under FPGA control, `CARD_PWR_EN`, default off (section 4.7).
+- Section 6: input-only pins are used for INTA# and REQ# only where they sit at the slot's pin-1 end of their header. The Nano's two pin-1 corners are diagonally opposite, so the rule as written in 3.2 forced one of them to about 80 mm. No bus signal goes on a JB pin between `AGP_CLK` and the header end.
+- Section 8: forwarded clock must lead the data (PLL phase offset), and the PCI clamp diodes are noted.
+- Section 12.1: de0n-pidp11-adapter is not a usable geometry source (ribbon-cable adapter). DomesdayDuplicator and the Myriad-RF footprint replace it.
 
 Rev 3.2 folds in an external review of 3.1: `CARD_PGOOD` pull-down and rail bleed, separate enable dividers per buck, pull-up count made explicit (20 nets, five quad arrays), DNP pull-down footprints on the complement strobes, clock length limit relaxed to 60 mm with a rule for which header end it uses, slot pad pullback made a fab-confirmed parameter, and a USB plug clearance check added to M12.
 
@@ -93,8 +101,9 @@ Calipers and a meter. No open design I found covers these.
 | M9 | Card overall length, tab start distance from the bracket end, height of the card's lower edge above the tab edge, tallest component near the lower edge on each face | Carrier outline, keep-outs, support bracket | none |
 | M10 | Continuity on the card: A2 (TYPEDET#) to GND, A1 (+12 V) to anything at all, B2 to the regulator input | 12 V jumper decision, sanity | passive card, 12 V probably unused |
 | M11 | Wall wart: plug size, polarity, no-load voltage, rated current | Jack choice, whether 12 V may go to the card | 5.5/2.1 mm, centre positive, 11.4 to 12.6 V, 2 A or more |
-| M12 | Tallest thing on top of the Nano between the headers, and whether the 2x13 header and 2-pin power header are on the top or bottom face | Collision with the tab | UNVERIFIED |
+| M12 | Tallest thing on top of the Nano between the headers, and whether the 2x13 header and 2-pin power header are on the top or bottom face. Also the height of the 2-pin power header at the USB end, GPIO-1 side: a reference model puts it 10.7 mm tall, which would clear the carrier by about 0.3 mm | Collision with the tab and with the carrier underside | UNVERIFIED |
 | M13 | With a USB cable plugged into the Nano: how far the plug and boot stick out past the board edge, and their height above the Nano's top surface | The card tab and the carrier legs must clear the cable at the end where the slot overhangs the Nano | none |
+| M14 | Regulator modules: part number, pinout (must be 78xx: IN, GND, OUT), rated output current, maximum capacitive load, height, for the 12 V to 5 V and 5 V to 3.3 V modules | U1/U2 footprints, current budget, output cap limit | 3.3 V module should be 3 A or more |
 
 ---
 
@@ -104,14 +113,17 @@ Calipers and a meter. No open design I found covers these.
 
 | Net | Source | Load | Design current |
 |-----|--------|------|------|
-| `+12V_IN` | Barrel jack J1, after fuse and switch | Both bucks, optional card 12 V | 2.5 A |
-| `+3V3_CARD` | Buck U1 | Card VCC3.3 and Vddq pins, all bus pull-ups, Vref divider | 4 A |
-| `+5V` | Buck U2 | Card B2/B3, Nano VCC_SYS | 2 A |
+| `+12V_IN` | Barrel jack J1, after fuse and switch | U1, optional card 12 V | 2.5 A |
+| `+5V` | U1, 12 V to 5 V module in a 7805 TO-220 footprint | Nano VCC_SYS, relay coil, relay K1 contacts | per module rating (M14) |
+| `+5V_CARD` | `+5V` through relay K1 (section 4.7) | Card B2/B3, U2 input | per module rating (M14) |
+| `+3V3_CARD` | U2, 5 V to 3.3 V module in a 7805 TO-220 footprint | Card VCC3.3 and Vddq pins, all bus pull-ups, Vref divider | 4 A wanted; per module rating (M14) |
 | `+12V_CARD` | `+12V_IN` through solder jumper JP1 | Card A1 | 1 A max, default open |
 | `NANO_VSYS` | `+5V` through Schottky D3 and jumper JP2 | Nano header pin 11 on both sockets | 0.5 A |
 | `GND` | | Everything, one net | |
 
 The AGP slot limits are 6 A on 3.3 V, 2 A on 5 V and 1 A on 12 V. A GeForce2 MX is a small passive card, so 4 A on 3.3 V is generous.
+
+U1 carries everything: the Nano, the relay coil, the card's 5 V, and U2's input. U2's input current is roughly the 3.3 V load times 3.3/5 divided by U2's efficiency. Check both module ratings against this before layout (M14).
 
 ### 4.2 Input stage
 
@@ -119,24 +131,22 @@ J1 barrel jack (size per M11), then F1 (3.15 A fuse), then SW1 (slide or rocker 
 
 If M11 shows the wall wart is unregulated (no-load above 12.6 V), JP1 stays open permanently and the card gets no 12 V.
 
-### 4.3 Bucks
+### 4.3 Regulators
 
-Requirements, both converters:
+U1 (12 V to 5 V) and U2 (5 V to 3.3 V) are footprints only: standard TO-220 7805 through-hole footprints, pin 1 IN, pin 2 GND, pin 3 OUT, 2.54 mm pitch. Mike fits drop-in switching modules that use the 78xx pinout. Confirm each module's pinout matches before fitting (M14).
 
-- Input 9 V to 18 V continuous, absolute max 24 V or higher.
-- Switching 300 kHz to 1 MHz.
-- Output ripple under 50 mV p-p at full load.
-- Enable pin used, with undervoltage lockout set to turn on at about 9 V. Each buck gets **its own** two-resistor divider from `+12V_IN`. Do not share one divider between U1 and U2: this converter family sets its hysteresis with a current sourced from the EN pin, so two EN pins on one divider shift each other's thresholds. No sequencing between the rails is required by the card.
+- No enable pins, no UVLO dividers, no sequencing.
+- Input cap at each module: 10 uF ceramic plus whatever the module datasheet asks for. Output caps per the module datasheet.
+- Keep the total capacitance on each output under the module's maximum capacitive load (M14). On `+3V3_CARD` that total includes the bulk cap, all the 100 nF decoupling and the card's own capacitors. If the limit is tight, drop the 220 uF.
+- Leave room above and around each module for its height and any heatsink tab. Keep both at the end of the board furthest from the slot.
 
-Candidates, to be confirmed against the datasheets by the schematic agent before use: TI TPS54531 (5 A, 28 V) for U1 and TPS54331 (3 A, 28 V) for U2. Same family, same SOIC-8 PowerPAD footprint, both need an external Schottky. Any equivalent that meets the table is acceptable. Follow the datasheet layout example exactly, and keep both bucks at the end of the board furthest from the slot.
-
-Output caps: at least 2 x 47 uF ceramic plus one 220 uF polymer or electrolytic on `+3V3_CARD`. 2 x 22 uF ceramic on `+5V`.
+Output caps, subject to the limit above: 2 x 47 uF ceramic plus one 220 uF polymer or electrolytic on `+3V3_CARD`. 2 x 22 uF ceramic on `+5V`.
 
 ### 4.4 Powering the Nano
 
 Nano header pin 11 is VCC_SYS (5 V in), pin 12 is GND, pin 29 is the Nano's own 3.3 V output, pin 30 is GND. This is the same on both headers.
 
-- `NANO_VSYS` feeds pin 11 on both sockets through D3 (1 A Schottky, carrier to Nano direction) and JP2 (default closed). One switch then powers everything.
+- `NANO_VSYS` feeds pin 11 on both sockets through D3 (1 A Schottky, carrier to Nano direction) and JP2 (default closed). One switch then powers the Nano; the card follows when the FPGA closes K1 (4.7).
 - D3 stops the Nano's USB supply back-feeding the carrier's 5 V rail when only USB is plugged in.
 - Pin 29 (Nano 3.3 V) on both sockets is **not connected** to anything on the carrier. The card's 3.3 V and the Nano's 3.3 V are separate rails that only share ground.
 - Pins 12 and 30 on both sockets go to GND. That is four ground pins total and all four must be used.
@@ -147,11 +157,22 @@ Nano header pin 11 is VCC_SYS (5 V in), pin 12 is GND, pin 29 is the Nano's own 
 
 `+3V3_CARD` also gets a 470 R bleed resistor to GND (7 mA). Without it, and with no card fitted, the output caps hold the rail up for seconds after switch-off and `CARD_PGOOD` lingers high.
 
-The FPGA design must hold every bus pin in high impedance while `CARD_PGOOD` is low, and should require it to be stable for 10 ms before believing it. This covers the bench case of USB plugged in with the 12 V switch off.
+The FPGA design must hold every bus pin in high impedance while `CARD_PGOOD` is low, and should require it to be stable for 10 ms before believing it. This covers the bench case of USB plugged in with the 12 V switch off, and the normal case of K1 open.
 
 ### 4.6 Indicators and test points
 
-Three LEDs: 12 V, 5 V, 3.3 V. Loop test points on every rail, plus three GND loops spread around the board for scope clips.
+Four LEDs: 12 V, 5 V, `+5V_CARD`, 3.3 V. Loop test points on every rail, plus three GND loops spread around the board for scope clips.
+
+### 4.7 Card power relay
+
+One relay, K1, switches `+5V` to `+5V_CARD`. That removes the card's 5 V and U2's input together, so the FPGA can power the card on and off as a whole while the Nano stays up.
+
+- K1: SPST-NO or SPDT, 5 V coil, contacts rated at least 5 A DC. A common 10 A sugar-cube relay is fine.
+- Coil driven from `+5V` by an N-channel MOSFET (2N7002 class, logic-level at 3.3 V) from FPGA pin `CARD_PWR_EN`, with a 100 k gate pull-down. Flyback diode across the coil.
+- With the FPGA unconfigured, unpowered or in reset, the pull-down keeps K1 open, so the card is off by default. That also means the card's pull-ups cannot back-feed an unconfigured FPGA through its clamp diodes.
+- JP3, a solder jumper across K1's contacts, default open, for bring-up without a working bitstream.
+- LED on `+5V_CARD`.
+- `+12V_CARD` stays on JP1, default open, and is not switched by K1. If JP1 is ever closed, the card sees 12 V while the rest of it is off. Leave JP1 open unless M10 shows the card needs 12 V, and then revisit.
 
 ---
 
@@ -226,7 +247,7 @@ Legend: **FPGA** = routed to a Nano GPIO on the same side. **PU** = 8.2 k pull-u
 | 65 | AD1 | FPGA | AD0 | FPGA |
 | 66 | Vrefcg | 1.32 V divider (1.5 k over 1.0 k from `+3V3_CARD`) + 100 nF | Vrefgc | NC |
 
-Counts, for the ERC check: 25 FPGA signals on side A, 24 on side B, plus `CARD_PGOOD` on the side B header for 25. Each Nano header has 34 bidirectional pins and 2 input-only pins (header pins 1 and 3), so both sides fit with spares.
+Counts, for the ERC check: 25 FPGA signals on side A, 24 on side B, plus `CARD_PGOOD` and `CARD_PWR_EN` on the side B header for 26. Each Nano header has 34 bidirectional pins and 2 input-only pins (header pins 1 and 3), so both sides fit with spares.
 
 ### 5.1 Notes on the table
 
@@ -244,10 +265,11 @@ Counts, for the ERC check: 25 FPGA signals on side A, 24 on side B, plus `CARD_P
 
 - Two 2x20, 2.54 mm female sockets on the carrier **bottom** face. Standard 8.5 mm body unless M4 and M12 force a taller stacking type.
 - Which Nano header serves side A and which serves side B is decided by M1 and M8. Whichever header physically faces side A gets all side A signals. Call them `JA` and `JB` in the schematic until then.
-- Within a side, pin assignment is free. Assign so that nothing crosses, then export the result. Fixed constraints only:
-  - `AGP_INTA_N` on an input-only pin of JA (header pin 1 or 3).
-  - `AGP_REQ_N` and `CARD_PGOOD` on the two input-only pins of JB.
+- Within a side, pin assignment is free. Assign so that nothing crosses, then export the result. `scripts/plan_pins.py` does this for every orientation still open. Fixed constraints only:
+  - `CARD_PGOOD` on an input-only pin of JB (header pin 1 or 3).
+  - `AGP_INTA_N` on an input-only pin of JA, and `AGP_REQ_N` on the other input-only pin of JB, **only if** that pin is at the end of its header nearest the slot's pin 1 end. Otherwise they go on ordinary I/O pins in order with the rest. The Nano's pin-1 corners are diagonally opposite (GPIO-0 pin 1 at the USB end, GPIO-1 pin 1 at the far end), so in every orientation exactly one header has its input-only pins at the wrong end. Forcing the signal there costs about 80 mm and a crossing of the whole bus.
   - `AGP_CLK` on a JB pin adjacent to a ground pin (header pins 12 or 30 are GND, so pins 10, 14, 28 or 32 are the neighbours). Use the pair at whichever end of JB is nearest the slot's pin 1 end. B7 sits about 19 mm beyond pin 26, outside the header span, so the wrong end adds 25 mm to the clock. Each header has a ground pin about 13 mm in from both ends, so either Nano orientation works. The agent just has to pick the right pair once M1, M2 and M8 are in.
+  - No bus signal on a JB pin between `AGP_CLK` and the header end nearest B7. Those pins are free for slow signals: `CARD_PWR_EN` goes there.
 - Spare GPIOs: bring eight unused JA pins to a 2x5 debug header (8 signals, 2 GND) on the carrier top face, clear of the card.
 
 ---
@@ -273,7 +295,7 @@ The carrier's vertical position on the card is set by M6: the carrier's mid-plan
 | Class | Nets | Width | Clearance | Notes |
 |----|----|----|----|----|
 | `PWR_3V3` | `+3V3_CARD` | pour, or 2.0 mm minimum | 0.25 mm | Feed the slot from both ends. Two vias per layer change, 0.4 mm drill |
-| `PWR_5V` | `+5V`, `NANO_VSYS` | 1.0 mm | 0.25 mm | |
+| `PWR_5V` | `+5V`, `+5V_CARD`, `NANO_VSYS` | 1.0 mm | 0.25 mm | `+5V` and `+5V_CARD` 1.5 mm where they carry U2's input current |
 | `PWR_12V` | `+12V_IN`, `+12V_CARD` | 1.5 mm | 0.3 mm | |
 | `CLK` | `AGP_CLK` | 0.25 mm | 0.5 mm | Under 60 mm, no vias, no stubs. 40 mm was not achievable with B7 outside the header span |
 | `BUS` | all other FPGA signals | 0.2 mm | 0.2 mm | Under 60 mm, 0 vias preferred, 1 allowed |
@@ -321,6 +343,9 @@ These are not board features, but the board is only safe if the FPGA design foll
 - Hold `AGP_RST_N` low for at least 100 ms after `CARD_PGOOD` goes high.
 - Wait 2^25 clocks (about one second at 33 MHz) after releasing reset before the first config access.
 - Drive `AGP_GNT_N` high permanently. The FPGA is the only master.
+- Power-up order: FPGA configured, bus tri-stated and `AGP_RST_N` low, then drive `CARD_PWR_EN` high to close K1, then wait for `CARD_PGOOD` (10 ms stable), then the clock and reset timing above. Drop `CARD_PWR_EN` to power-cycle the card.
+- Forward `AGP_CLK` through a DDIO output register from a second PLL output that leads the logic clock by about 2 ns. With no lead, output hold at the card fails by about 0.4 ns. Inputs then need a 2-cycle setup / 1-cycle hold multicycle constraint. `scripts/quartus_pincheck.py` holds a working SDC (33 and 66 MHz both close).
+- Quartus enables the PCI clamp diode on these pins by default. Leave it on; it is the reason the card must not be powered while the FPGA is off, which K1 now enforces.
 - First test: type 0 config read of register 0x00 with AD16 high. Expect 0x011010DE or 0x011110DE (vendor 0x10DE, device 0x0110 or 0x0111).
 
 `scripts/export_qsf.py` writes the pin assignments from the KiCad netlist, so the `.qsf` can never drift from the board.
@@ -353,8 +378,8 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
 2. `agp_pins.csv` transcribed from section 5, then a test that counts: 25 side A FPGA nets, 24 side B, 17 `+3V3_CARD` pads, 2 `+5V`, 1 `+12V_CARD`, 16 GND pads, 0 pads at 22 to 25 or 42 to 45.
 3. Symbols: AGP slot (from the CSV), DE0-Nano (two 2x20 units, power pins flagged, pin 29 marked no-connect).
 4. Footprints from the generator scripts. Refuse to run if any required measurement is missing.
-5. Schematic: power input, two bucks per datasheet, Nano sockets, slot, pull-ups, Vref divider, LEDs, test points, debug header.
-6. `check_netlist.py`: every row of the CSV matches the netlist, there are exactly 20 PU nets and each has exactly one 8.2 k to `+3V3_CARD`, `CARD_PGOOD` has one 10 k series and one 47 k to GND, each buck EN pin has its own divider, `AGP_RST_N` has exactly one 1 k to GND, Nano pin 29 has no net, `AGP_CLK` has exactly one series resistor.
+5. Schematic: power input, two 7805-footprint regulators, card power relay, Nano sockets, slot, pull-ups, Vref divider, LEDs, test points, debug header. (Rev 3.3: CopperPilot generates schematic and PCB from a brief written by Claude Code; Claude Code then checks the result against this spec.)
+6. `check_netlist.py`: every row of the CSV matches the netlist, there are exactly 20 PU nets and each has exactly one 8.2 k to `+3V3_CARD`, `CARD_PGOOD` has one 10 k series and one 47 k to GND, `CARD_PWR_EN` has one 100 k to GND and drives exactly one MOSFET gate, `AGP_RST_N` has exactly one 1 k to GND, Nano pin 29 has no net, `AGP_CLK` has exactly one series resistor.
 7. ERC clean, then hand the netlist, footprints, board outline, keep-outs and net classes to layout.
 
 ### CopperPilot
@@ -385,6 +410,7 @@ DRC clean with `kicad-cli`, re-run `check_netlist.py`, generate `pins.qsf`, gerb
 
 ## 11. Open questions
 
+0. M14, the regulator modules: part numbers, pinout, rated output current and maximum capacitive load for the 12 to 5 V and the 5 to 3.3 V modules. A 1 A module on 3.3 V may be too small for the card.
 1. M7, the row parity, is the one that can silently wreck the board. The footprint generator takes it as a parameter for that reason.
 2. Whether this specific card's bus logic is happy at 33 MHz. The spec says it must be. A real card may differ.
 3. Whether the Nano has anything tall on its top face under the slot line (M12). If it does, the fallback is taller stacking sockets or sliding the slot along.
@@ -400,7 +426,7 @@ I have read the project pages for these, not the design files. Treat every footp
 
 | Project | What it is | What we take from it |
 |----|----|----|
-| [desaster/de0n-pidp11-adapter](https://github.com/desaster/de0n-pidp11-adapter) | Adapter from the DE0-Nano to the PiDP-11 front panel. KiCad `.kicad_pcb`, footprint folder, gerbers | Header spacing, pin 1 positions, hole positions. Primary geometry source |
+| [desaster/de0n-pidp11-adapter](https://github.com/desaster/de0n-pidp11-adapter) | Adapter from the DE0-Nano to the PiDP-11 front panel. KiCad `.kicad_pcb`, footprint folder, gerbers | **Not usable (Rev 3.3).** It connects to GPIO-1 by ribbon cable, so it has no Nano geometry. Replaced by [Domesday86/DomesdayDuplicator](https://github.com/Domesday86/DomesdayDuplicator) (a KiCad board that sits on the Nano, headers only) and the Myriad-RF `TH_DEO_NANO_NOJ5` footprint in [myriadrf/component-libraries](https://github.com/myriadrf/component-libraries) |
 | [bkw777/rgb2vga](https://github.com/bkw777/rgb2vga) | 15 kHz RGB to VGA converter built on a DE0-Nano. KiCad schematic and layout in the `PCB` directory | Second, independent geometry source for the cross-check |
 | [Myriad-RF DE0-Nano interface board](https://wiki.myriadrf.org/DE0-Nano_Interface_Board_Connections) | Open hardware RF interface board that sockets the Nano | Header pin table: pin 11 VCC_SYS, 12 GND, 29 VCC3P3, 30 GND. Already used in section 4.4 |
 | [JacGoudsmit/P1V](https://github.com/JacGoudsmit/P1V) | Propeller 1 core ported to the DE0-Nano | Header pin to FPGA pin tables, as a check on `export_qsf.py` |

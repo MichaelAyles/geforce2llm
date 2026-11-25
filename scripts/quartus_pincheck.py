@@ -25,7 +25,7 @@ IMAGE = "raetro/quartus:21.1.1"
 DEVICE = "EP4CE22F17C6"
 
 INPUT_ONLY_NETS = {"AGP_INTA_N", "AGP_REQ_N", "CARD_PGOOD"}
-DRIVEN_STATIC = {"AGP_RST_N", "AGP_GNT_N"}
+DRIVEN_STATIC = {"AGP_RST_N", "AGP_GNT_N", "CARD_PWR_EN"}
 # PCI 2.x / AGP 1.0 3.3 V timing at the card pins (ns): card setup/hold, card clock-to-out min/max
 PCI = {33: dict(period=30.0, tsu=7.0, th=0.0, tval_min=2.0, tval_max=11.0, mul=2, div=3),
        66: dict(period=15.0, tsu=3.0, th=0.0, tval_min=2.0, tval_max=6.0, mul=4, div=3)}
@@ -101,6 +101,7 @@ module top (
     always @(posedge clk) rst_n_q <= pg & lfsr[5];
     assign AGP_RST_N = rst_n_q;
     assign AGP_GNT_N = 1'b1;
+    assign CARD_PWR_EN = locked;   // spec 4.7: close K1 only once the FPGA is running
 {chr(10).join(f"    assign {p} = lfsr[{i}];" for i, p in enumerate(dbg))}
 
     reg acc = 0;
