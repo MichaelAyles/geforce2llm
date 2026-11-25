@@ -3,8 +3,12 @@
 
   python3 scripts/silk_labels.py kicad/geforce2llm.kicad_pcb
 
-System python3 (pcbnew). Everything this script draws lives in a PCB group named "auto_labels"; the
-group and its contents are deleted and redrawn on every run. Also:
+System python3 (pcbnew). Each block is its own PCB group, so it can be moved as one in pcbnew:
+  auto_labels_rail   rail LEDs, their resistors, their labels
+  auto_labels_dbg    debug LEDs, their resistors, DBGk labels
+  auto_labels_U1/U2  buck placement legends
+On every run the groups are dissolved, the text they held is deleted and redrawn, the footprints stay
+where they are (so moving a group in pcbnew and rerunning keeps the move). Also:
 - LED references (rail and debug) move to F.Fab: the function label replaces them on silk.
 - Debug LED rows get one even pitch, both rows on the same x.
 - U2's group is aligned to U1's y (the two bucks are the same layout).
@@ -16,7 +20,7 @@ import pcbnew
 MM = pcbnew.FromMM
 mm = pcbnew.ToMM
 V = pcbnew.VECTOR2I_MM
-GROUP = "auto_labels"
+GROUP = "auto_labels"                 # prefix
 H, T = 0.9, 0.15                      # silk text height, stroke (JLC: >= 0.8 mm / 0.15 mm)
 
 
@@ -54,16 +58,22 @@ def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "kicad/geforce2llm.kicad_pcb"
     b = pcbnew.LoadBoard(path)
     for g in list(b.Groups()):
-        if g.GetName() == GROUP:
+        if g.GetName().startswith(GROUP):
             items = list(g.GetItems())
             for it in items:
                 g.RemoveItem(it)
             b.Remove(g)
             for it in items:
-                b.Delete(it)
-    grp = pcbnew.PCB_GROUP(b)
-    grp.SetName(GROUP)
-    b.Add(grp)
+                if isinstance(it, pcbnew.PCB_TEXT):
+                    b.Delete(it)
+
+    def new_group(name, members=()):
+        g = pcbnew.PCB_GROUP(b)
+        g.SetName(f"{GROUP}_{name}")
+        b.Add(g)
+        for m in members:
+            g.AddItem(m)
+        return g
     F = {f.GetReference(): f for f in b.GetFootprints()}
 
     # ---- U2 aligned to U1 (same template, see tidy_placement.py)
@@ -76,22 +86,30 @@ def main():
         print(f"U2 group ({len(u2) + 2} parts) moved {dy:+.2f} mm to line up with U1")
 
     # ---- rail LEDs
+    grp = new_group("rail")
     rails = [("+12V_IN", "+12V"), ("+5V", "+5V"), ("+5V_CARD", "CARD\n5V"), ("+3V3_CARD", "CARD\n3V3")]
     for net, label in rails:
         tag = "LED_" + net.strip("+").replace("+", "")
         d = next(f for f in F.values() if f.GetReference().startswith("D") and net_of(f, tag) == tag)
         ref_to_fab(d)
+        grp.AddItem(d)
+        for r in F.values():
+            if r.GetReference().startswith("R") and net_of(r, tag) == tag:
+                grp.AddItem(r)
         c = d.GetCourtyard(pcbnew.F_CrtYd).BBox()
         text(b, grp, label, mm(d.GetPosition().x), mm(c.GetBottom()) + 0.25)
         print(f"{d.GetReference()}: {label!r}")
 
     # ---- debug LEDs: even pitch, labels where the refs were
+    grp = new_group("dbg")
     dbg = []
     for k in range(8):
         d = next(f for f in F.values() if f.GetReference().startswith("D") and net_of(f, f"LED_DBG{k}") == f"LED_DBG{k}")
         r = next(f for f in F.values() if f.GetReference().startswith("R") and net_of(f, f"LED_DBG{k}")
                  and net_of(f, "DBG") == f"DBG{k}")
         dbg.append((k, d, r))
+        grp.AddItem(d)
+        grp.AddItem(r)
     rows = {}
     for k, d, r in dbg:
         rows.setdefault(round(mm(d.GetPosition().y), 1), []).append((k, d, r))
@@ -139,7 +157,7 @@ def main():
         legends.append((u, lines, x, y))
     ybase = max(y for *_, y in legends)
     for u, lines, x, _ in legends:
-        text(b, grp, "\n".join(lines), x, ybase, h=0.8, just=pcbnew.GR_TEXT_H_ALIGN_LEFT)
+        text(b, new_group(u), "\n".join(lines), x, ybase, h=0.8, just=pcbnew.GR_TEXT_H_ALIGN_LEFT)
         print(f"{u} legend at ({x:.1f}, {ybase:.1f}): " + " | ".join(lines))
 
     pcbnew.SaveBoard(path, b)
