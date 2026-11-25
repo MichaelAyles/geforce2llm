@@ -2,5 +2,6 @@
  "policy": "rev3.3",
  "ja": 0,
  "slot_pin1": "+x",
+ "physically_possible": true,
  "problems": []
 }

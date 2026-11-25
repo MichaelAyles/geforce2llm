@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from sexpr import load, children, child  # noqa: E402
 
-SCENARIO = "ja0_pin1far"
+from gen_schematic import SCENARIO  # noqa: E402  (one source of truth)
 
 
 def netlist(path):

@@ -12,6 +12,7 @@ gets a no-connect flag. The script is idempotent: UUIDs are derived from referen
 regenerating gives a stable diff.
 """
 import csv
+import json
 import math
 import pathlib
 import sys
@@ -21,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from kicad_lib import pins as lib_pins, raw_symbol  # noqa: E402
 
-SCENARIO = "ja0_pin1far"
+SCENARIO = "ja1_pin1far"
 PROJECT = "geforce2llm"
 KDIR = ROOT / "kicad"
 SCH = KDIR / f"{PROJECT}.kicad_sch"
@@ -60,6 +61,9 @@ class Part:
 def circuit():
     agp = list(csv.DictReader(open(ROOT / "spec/agp_pins.csv")))
     hdr = list(csv.DictReader(open(ROOT / "spec/de0nano_headers.csv")))
+    plan = json.load(open(ROOT / "fpga/scenarios" / SCENARIO / "plan.json"))
+    if not plan.get("physically_possible", False):
+        sys.exit(f"gen_schematic: scenario {SCENARIO} is not physically possible (see fpga/scenarios/SUMMARY.md)")
     asg = list(csv.DictReader(open(ROOT / "fpga/scenarios" / SCENARIO / "assignment.csv")))
     P = []
     n = {"R": 0, "C": 0, "D": 0, "TP": 0, "H": 0, "RN": 0, "FLG": 0}

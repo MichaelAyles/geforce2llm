@@ -6,7 +6,10 @@ node_modules/
 .env
 refs/*
 !refs/REPORT.md
+!refs/AGP_CARD_EDGE.md
 fpga/build/
 *.lck
 *.kicad_prl
 fp-info-cache
+kicad/preview_assembly.kicad_pcb
+kicad/preview_assembly.kicad_prl

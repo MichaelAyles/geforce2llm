@@ -1,4 +1,12 @@
-# DE0-Nano AGP Carrier: Design Spec (Rev 3.3)
+# DE0-Nano AGP Carrier: Design Spec (Rev 3.4)
+
+Rev 3.4 (2026-11-25) changes, from the AGP card-edge research (`refs/AGP_CARD_EDGE.md`):
+
+- M5 to M8 now have spec-sourced candidates in `measurements.yaml` (AGP 1.0 Fig 5-1/5-2, AGP 2.0 draft Fig 5-1/5-2/5-8, cross-checked against an independent KiCad card-edge footprint). They are still candidates. The card in hand is the authority.
+- The card's handedness is fixed. Looking at side B (the component side) with the edge down, pin 1 is on the left. Only two of the four pin-plan orientations are physically possible (section 6). Pin plan `ja1_pin1far` replaces `ja0_pin1far`, which needed a mirrored card.
+- Slot footprint origin is datum W (the 3.3 V key centre), and the slot covers the optional AGP 2.0 retention extension past pin 66 (section 7.1, M9).
+- The stems between fingers are 0.41 mm wide with 0.25 mm gaps (0.60 / 0.15 on AGP 1.0 cards), so stem masking before soldering (section 10 step 5) is required, not optional.
+
 
 Rev 3.3 (2026-11-24) changes, from the reference extraction and Quartus pin check (`refs/REPORT.md`, `fpga/QUARTUS_CHECK.md`):
 
@@ -94,11 +102,11 @@ Calipers and a meter. No open design I found covers these.
 | ID | Measure | Why | Nominal to sanity check against |
 |----|---------|-----|------|
 | M4 | Seated gap: Nano top surface to carrier underside, with the actual sockets you will fit | Clearance under slot | about 11 mm |
-| M5 | Card thickness at the fingers | Slot width | 1.57 mm |
-| M6 | Finger geometry: finger width, pitch along one row, tab total length, positions of both notches, height of the lower row and upper row from the tab edge, and the height of the boundary between rows | Slot footprint | 1.0 mm pitch overall, 2.0 mm within a row |
-| M7 | Which pins are in the row nearest the tab edge on each side. Find A1 and B1 at the bracket end, then note whether odd or even pins are the lower row on side A, and on side B | Decides which layer each pin lands on | UNVERIFIED claim from Rev 2.0: side A even pins upper, side B odd pins upper. The agent cross-checks this against the staggered tail rows of the AGP connector footprints in section 12.2 and reports what they imply, but the card itself is the authority |
-| M8 | Which face of the card is side B. Method: pins 2 and 3 are joined together on side B (+5 V). On side A they are not | Orientation of everything | side B is usually the component face |
-| M9 | Card overall length, tab start distance from the bracket end, height of the card's lower edge above the tab edge, tallest component near the lower edge on each face | Carrier outline, keep-outs, support bracket | none |
+| M5 | Card thickness at the fingers | Slot width | 1.57 mm +0.18/-0.13 (AGP 2.0 draft Fig 5-8). At the maximum, a 1.87 mm slot leaves 0.06 mm per side |
+| M6 | Finger geometry: finger width, pitch along one row, tab total length, positions of both notches, height of the lower row and upper row from the tab edge, and the height of the boundary between rows | Slot footprint | AGP drawings: 1.00 mm pitch (2.0 within a row), fingers 1.09 wide, stems 0.41 with 0.25 gaps, lower row 1.14 to 3.70 mm from the edge, upper row 3.50 to 6.00 min, tab -24.00 to +44.00 mm from the 3.3 V key, keys 1.88 wide, 9.04 deep, 20.00 apart |
+| M7 | Which pins are in the row nearest the tab edge on each side. Find A1 and B1 at the bracket end, then note whether odd or even pins are the lower row on side A, and on side B | Decides which layer each pin lands on | Side A even pins upper, side B odd pins upper. Agreed by the AGP 2.0 draft Fig 5-2 (Details A and B) and TeHSiGGi/agp-power-monitor's card-edge footprint. The card itself is still the authority |
+| M8 | Which face of the card is side B. Method: pins 2 and 3 are joined together on side B (+5 V). On side A they are not | Orientation of everything | side B is the component face (AGP 1.0 Fig 5-1 note 2). Looking at side B with the edge down, pin 1 (bracket end) is on the left |
+| M9 | Card overall length, tab start distance from the bracket end, height of the card's lower edge above the tab edge, tallest component near the lower edge on each face | Carrier outline, keep-outs, support bracket. Also: does the card have the AGP 2.0 retention extension (a second short tab past pin 66, beyond an R1.70 notch, ending 60.10 mm from the 3.3 V key)? The slot covers it by default | none |
 | M10 | Continuity on the card: A2 (TYPEDET#) to GND, A1 (+12 V) to anything at all, B2 to the regulator input | 12 V jumper decision, sanity | passive card, 12 V probably unused |
 | M11 | Wall wart: plug size, polarity, no-load voltage, rated current | Jack choice, whether 12 V may go to the card | 5.5/2.1 mm, centre positive, 11.4 to 12.6 V, 2 A or more |
 | M12 | Tallest thing on top of the Nano between the headers, and whether the 2x13 header and 2-pin power header are on the top or bottom face. Also the height of the 2-pin power header at the USB end, GPIO-1 side: a reference model puts it 10.7 mm tall, which would clear the carrier by about 0.3 mm | Collision with the tab and with the carrier underside | UNVERIFIED |
@@ -264,6 +272,7 @@ Counts, for the ERC check: 25 FPGA signals on side A, 24 on side B, plus `CARD_P
 ## 6. Nano interface
 
 - Two 2x20, 2.54 mm female sockets on the carrier **bottom** face. Standard 8.5 mm body unless M4 and M12 force a taller stacking type.
+- **Handedness.** The card can only enter the carrier one way round for a given direction of pin 1. Viewed from above with the card standing up through the carrier, side A on the -y side (KiCad axes) puts pin 1 at -x, and side A on +y puts pin 1 at +x. With GPIO-0 on +y, the possible pin plans are `ja0_pin1usb` and `ja1_pin1far`. `plan_pins.py` marks the other two as impossible and `gen_schematic.py` refuses them. The baseline is `ja1_pin1far`, because it keeps the overhanging pins 1 to 21 away from the USB plug (M13).
 - Which Nano header serves side A and which serves side B is decided by M1 and M8. Whichever header physically faces side A gets all side A signals. Call them `JA` and `JB` in the schematic until then.
 - Within a side, pin assignment is free. Assign so that nothing crosses, then export the result. `scripts/plan_pins.py` does this for every orientation still open. Fixed constraints only:
   - `CARD_PGOOD` on an input-only pin of JB (header pin 1 or 3).
@@ -280,9 +289,10 @@ Counts, for the ERC check: 25 FPGA signals on side A, 24 on side B, plus `CARD_P
 
 Generated by `scripts/gen_agp_slot.py` from `measurements.yaml` and `agp_pins.csv`. Output is one `.kicad_mod`.
 
-- One continuous routed slot on Edge.Cuts, not plated. Width = M5 + 0.30 mm. Length = tab length from M6 + 0.5 mm. Ends are full radius.
+- Footprint origin is datum W of the AGP drawings, the centre line of the 3.3 V key notch. Pin n sits at x = (n - 23.5) mm. Rotate the footprint, never mirror it (section 6, handedness).
+- One continuous routed slot on Edge.Cuts, not plated. Width = M5 + 0.30 mm. Length = tab length from M6 + 0.5 mm, including the retention extension unless M9 shows the card has none. Ends are full radius.
 - Four pad rows: side A on F.Cu, side A on B.Cu, side B on F.Cu, side B on B.Cu. Each row is on 2.0 mm pitch. The F.Cu and B.Cu rows on the same side are offset by 1.0 mm. Which pins are on which layer comes from M7. Expose it as a parameter per side.
-- Pad size nominal 1.3 mm x 2.8 mm, long axis perpendicular to the slot. Final width = finger width from M6 + 0.3 mm, capped so the gap between pads in a row is at least 0.6 mm.
+- Pad size nominal 1.39 mm x 2.8 mm (finger 1.09 + 0.3), long axis perpendicular to the slot. Final width = finger width from M6 + 0.3 mm, capped so the gap between pads in a row is at least 0.6 mm.
 - Pad edge sits back from the slot edge by `slot_pullback`, a parameter in `measurements.yaml`. Default 0.20 mm. Do not run copper to the routed edge, the fab will either reject it or tear it. Many 2-layer fabs want 0.25 to 0.30 mm copper to a routed edge by default and will clip or query anything tighter, so confirm the chosen fab's minimum and set the parameter before generating the footprint. With the 0.15 mm slot clearance per side, even 0.30 mm leaves a 0.45 mm gap that a fillet still bridges.
 - SMD pads, not through-hole. Paste layer off. Mask opening = pad + 0.05 mm. Keep a mask dam between neighbours.
 - Pad names are `A1` to `A66` and `B1` to `B66`, skipping 22 to 25 and 42 to 45.
@@ -360,7 +370,7 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
 
 1. Validate `mech/nano_check.pdf` against the real Nano (section 3.1).
 2. Section 3.2 measurements into `measurements.yaml`.
-3. Paper 1:1 check of the slot footprint against the real card.
+3. Paper 1:1 check of the slot footprint against the real card, then print `mech/testfit/carrier_testfit_fdm.stl` (`scripts/gen_testfit_stl.py`): fit the sockets and the Nano, push the card through the slot, and check the finger rows land on the pad marks (upper row at the top face, lower row at the bottom face).
 4. Assembly and bring-up.
 
 ### Claude Code
@@ -371,7 +381,8 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
    spec/            this file, agp_pins.csv
    mech/            measurements.yaml, nano_check.pdf
    refs/            cloned reference designs (git-ignored), REPORT.md
-   scripts/         extract_refs.py, gen_agp_slot.py, gen_nano_footprint.py, export_qsf.py, check_netlist.py
+   scripts/         extract_refs.py, gen_agp_slot.py, gen_nano_footprint.py, export_qsf.py, check_netlist.py,
+                    render_pngs.py (PNG of everything after each generator run), gen_testfit_stl.py
    kicad/           project, schematic, custom symbol and footprint libs
    fpga/            pins.qsf (generated)
    ```
@@ -400,7 +411,7 @@ DRC clean with `kicad-cli`, re-run `check_netlist.py`, generate `pins.qsf`, gerb
 2. Beep every adjacent pad pair at the slot for shorts. Check `+3V3_CARD`, `+5V` and `+12V_CARD` to GND.
 3. Fit the Nano only. Check it boots from carrier power with JP2 closed, and from USB with the 12 V switch off. Confirm the carrier's 5 V rail stays at 0 V in the USB-only case.
 4. Load a test bitstream that toggles every bus pin slowly. Scope each pad at the slot. Confirm `AGP_RST_N` sits low with the FPGA unconfigured.
-5. Prepare the card: clean the fingers with IPA, mask the lower-row stems where they pass between upper-row fingers with UV solder mask, and mask any card components that sit close to the carrier.
+5. Prepare the card: clean the fingers with IPA. Mask the stems with UV solder mask: lower-row stems where they pass between upper-row fingers above the carrier, and upper-row stems between lower-row fingers below it. The gap from a stem to the next finger is 0.25 mm (0.15 mm on AGP 1.0-era cards), so an unmasked fillet will bridge. Mask any card components that sit close to the carrier.
 6. Solder the card. Top row first, check for bridges under magnification, then the bottom row. Fit the support bracket before anything else touches the card.
 7. Beep adjacent pads again. Re-check the rails to GND.
 8. Power on with a bench supply current limited to 1.5 A at 12 V if you have one. Note idle current. Feel for heat.
@@ -440,6 +451,8 @@ Not usable: `fm4dd/pmod2nano` is for the DE0-Nano-SoC, a different board with a 
 | [sdz-mods PCI to AGP adapter](https://sdz-mods.com/index.php/2020/06/22/pci-to-agp-adapter/) | A working adapter that runs AGP cards from a PCI slot. Archive `AGP_PCI_ADAPTER_V1_A01.zip` with schematic, PCB, gerbers and BOM. Tested with Voodoo 3, 4 and 5, Banshee, TNT2 and i740, and reported good to at least 95 MHz PCI clock. EDA format and licence not stated | The closest thing to this project that exists. Cross-check our net table against its schematic: which AGP pins it wires to PCI, pull-up values, how it treats ST, RBF#, WBF#, PIPE#, the strobes, TYPEDET# and Vref. Also an AGP connector footprint. Note it uses level shifters for 5 V PCI slots, which we do not need |
 | [raszpl/440BX](https://github.com/raszpl/440BX) | Intel 440BX reference motherboard schematic redrawn in KiCad. Needs a recent KiCad build | AGP slot symbol and the chipset-side wiring of a real AGP 1.0 host: pull-ups, Vref, clock termination |
 | [AmrikSadhra/triatomic](https://github.com/AmrikSadhra/triatomic) | Voodoo3 Linux driver project with an AGP to PCI adapter built from a PCI riser and a universal AGP slot. Has an AGP to PCI pinout document under `hw/doc/` | A second pin mapping to diff against section 5, and bring-up notes for reading config space from an AGP card over PCI: vendor ID read first, then set the memory and I/O enable bits in the command register |
+| [AGP 1.0 and 2.0 (preliminary draft) specifications](https://www.dcs.ed.ac.uk/home/ecole/agp.html) | Intel AGP interface specs, PDFs. Local copies in `refs/agp_docs/` (git-ignored) | Card-edge mechanicals: AGP 1.0 Fig 5-1/5-2 (p.90), AGP 2.0 draft Fig 5-1/5-2 (p.196-197) and Fig 5-8 bevel and thickness (p.203). Source of the M5 to M8 candidates |
+| [TeHSiGGi/agp-power-monitor](https://github.com/TeHSiGGi/agp-power-monitor) | AGP riser with power monitoring, KiCad, GPL-3.0. Has an AGP universal card-edge footprint (`hardware/lib/agp_edge.pretty/edge_universal.kicad_mod`) | Independent check of finger rows, parity and notch positions. Its pitch is 0.995 mm, a bug its README acknowledges, so do not copy the geometry |
 | [Vogons thread: AGP to PCI adapters](https://www.vogons.org/viewtopic.php?t=76665) | Long design discussion behind the sdz-mods adapter | Field reports of which cards work. One user lists Voodoo3, FX5500, FX5600, 9600XT and 7600GS as working. Another reports GeForce cards giving a black screen after driver install on a different, older adapter. That is a driver stage problem, later than our config read goal, but it is the evidence against assuming a GeForce will be painless |
 
 `extract_refs.py` must produce a three-way diff of AGP pin to signal mapping: section 5 of this spec, the sdz-mods schematic, and the triatomic pinout document. Any pin where they disagree goes in `refs/REPORT.md` and blocks schematic sign-off until resolved against the AGP spec.

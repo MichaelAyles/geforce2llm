@@ -89,18 +89,108 @@ M5:
   value: null
   source: null
   nominal: 1.57
+  candidates:
+    agp_spec:
+      thickness: 1.57
+      tol_plus: 0.18
+      tol_minus: 0.13
+      edge_bevel_deg: 70
+      edge_bevel_h: 1.14
+      source: reference:AGP 2.0 draft Fig 5-8 (refs/agp_docs/agp2_draft.pdf p.203)
 M6:
   item: Finger geometry
   value: null
   source: null
+  candidates:
+    agp_spec:
+      pitch: 1.0
+      finger_w: 1.09
+      stem_w: 0.41
+      stem_gap: 0.25
+      lower_row:
+      - 1.14
+      - 3.7
+      upper_row:
+      - 3.5
+      - 6.0
+      row_boundary: 3.7
+      tab_x:
+      - -24.0
+      - 44.0
+      key_33v_x: 0.0
+      key_15v_x: 20.0
+      key_w: 1.88
+      key_depth: 9.04
+      retention_ext_x:
+      - 47.4
+      - 60.1
+      source: reference:AGP 1.0 Fig 5-1/5-2 (refs/agp_docs/agp10.pdf p.90) and AGP 2.0 draft Fig 5-1/5-2 (agp2_draft.pdf
+        p.196-197)
+      notes:
+      - 'pitch: 1.0 overall, 2.0 within a row (Fig 5-2: 2.50 from W to pins 21/26, 1.00 pitch)'
+      - 'finger_w: 62X 1.09 +/-0.05 (both revisions)'
+      - 'stem_w: 2.0 draft: 62X 0.41 +/-0.05 (1.0 shows 0.60 with 0.15 gaps)'
+      - 'stem_gap: 2.0 draft (0.15 in 1.0)'
+      - 'lower_row: wide part of near-edge fingers, from edge (1.0: 1.14 to 3.91 max)'
+      - 'upper_row: wide part of far fingers: 3.50 min to 6.00 min (1.0: 3.76 min to 7.00)'
+      - 'row_boundary: chosen carrier mid-plane height; rows overlap 3.50..3.70 in different columns'
+      - 'tab_x: tab ends; 1.0 Fig 5-1 gives 24.00 / 43.99, 2.0 draft 23.68 / 44.00'
+      - 'key_33v_x: datum W, notch 1.88 +/-0.05 wide, 9.04 min (2.0) / 9.14 (1.0) deep, full radius'
+      - 'key_15v_x: pins 42..45; universal cards have both notches (pinout tables, power-monitor footprint)'
+      - 'retention_ext_x: 2.0 draft Fig 5-1: optional tab past a R1.70 notch centred at 45.70; card-dependent (M9)'
+    agp_power_monitor:
+      pitch: 0.995
+      finger_w: 1.09
+      stem_w: 0.6
+      lower_row:
+      - 1.17
+      - 3.79
+      upper_row:
+      - 3.94
+      - 7.03
+      tab_x:
+      - -24.0
+      - 44.0
+      key_15v_x: 20.0
+      source: reference:TeHSiGGi/agp-power-monitor
+      notes:
+      - TeHSiGGi/agp-power-monitor hardware/lib/agp_edge.pretty/edge_universal.kicad_mod (riser card edge)
+      - 'pitch: their README lists finger offset as a known issue; spec is 1.00'
+      - 'references_agree: except pitch 0.995 in the riser, which its README flags as a bug'
+  references_agree: true
+  frame: 'Frame for all x values: datum W = centre line of the 3.3 V key notch (between pins 21 and 26), +x towards
+    pin 66. Pin n sits at x = (n - 23.5) * pitch. Heights are from the card''s bottom edge.'
 M7:
   item: Row parity per side
   value: null
   source: null
+  candidates:
+    agp_spec:
+      A: even
+      B: odd
+      source: reference:AGP 2.0 draft Fig 5-2 (agp2_draft.pdf p.197)
+      notes:
+      - which pin parity is in the UPPER row (far from the card edge). The carrier's F.Cu pads meet the
+      - upper row because the card stands up through the carrier with its edge pointing down.
+      - 'A: 2.0 draft Fig 5-2 Detail A: A21 near-edge, A26 upper'
+      - 'B: Detail B (and 1.0 Fig 5-2): B21 upper, B26 near-edge'
+    agp_power_monitor:
+      A: even
+      B: odd
+      source: reference:TeHSiGGi/agp-power-monitor
+  references_agree: true
 M8:
   item: Which card face is side B
   value: null
   source: null
+  candidates:
+    agp_spec:
+      component_side: B
+      handedness: looking at side B with the edge down, pin 1 (bracket end) is on the left
+      source: reference:AGP 1.0 Fig 5-1, AGP 2.0 draft Fig 5-2
+      notes:
+      - 'component_side: AGP 1.0 Fig 5-1 note 2: near side = component side B; 2.0 Detail B "viewed from component
+        side"'
 M9:
   item: Card length and lower-edge geometry
   value: null
