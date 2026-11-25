@@ -2793,7 +2793,7 @@
 				)
 			)
 		)
-		(property "Value" "8k2"
+		(property "Value" "10k"
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
@@ -2843,7 +2843,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C728930"
+		(property "LCSC" "C29718"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -2855,7 +2855,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "UNI-ROYAL"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -2867,7 +2867,7 @@
 				)
 			)
 		)
-		(property "MPN" "YC164-FR-078K2L"
+		(property "MPN" "4D03WGJ0103T5E"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -2879,7 +2879,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "basic"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -6382,7 +6382,7 @@
 				)
 			)
 		)
-		(property "Value" "8k2"
+		(property "Value" "10k"
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
@@ -6432,7 +6432,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C728930"
+		(property "LCSC" "C29718"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -6444,7 +6444,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "UNI-ROYAL"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -6456,7 +6456,7 @@
 				)
 			)
 		)
-		(property "MPN" "YC164-FR-078K2L"
+		(property "MPN" "4D03WGJ0103T5E"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -6468,7 +6468,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "basic"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -8517,6 +8517,208 @@
 			)
 		)
 	)
+	(footprint "Capacitor_SMD:C_1206_3216Metric"
+		(layer "F.Cu")
+		(uuid "6bb858d6-86e0-4c87-9538-af8313ec397a")
+		(at 107.5 122.5)
+		(descr "Capacitor SMD 1206 (3216 Metric), square (rectangular) end terminal, IPC-7351 nominal, (Body size source: IPC-SM-782 page 76, https://www.pcb-3d.com/wordpress/wp-content/uploads/ipc-sm-782a_amendment_1_and_2.pdf)")
+		(tags "capacitor")
+		(property "Reference" "C30"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(uuid "f467d020-d7df-4487-bad1-67c94ff54680")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Value" "100uF"
+			(at 0 1.85 0)
+			(layer "F.Fab")
+			(uuid "642ac727-41e6-4b37-807c-47bdd0a44893")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9c873dc4-1bcb-4f4e-886a-cea496b6d888")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a8dfcb91-3824-4175-b05f-2d1dec6d57af")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "KiLib_Generator" "SMD_2terminal_chip_molded"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "43a808d0-2ebb-4303-9658-5c4a4417402e")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "Note" "bulk within 20 mm of the slot"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "d5b63feb-bbc6-49f9-b33a-7bf0ccf6cc04")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C15008"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "25a87b49-bbc6-4556-b98e-cf70472b7ba9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Manufacturer" "Samsung"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "05c4995f-e3be-412f-8db8-5fe4d208b91e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL31A107MQHNNNE"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "7d90a45d-a4f5-40b4-8353-049aa3014e7e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "JLC" "basic"
+			(at 0 0 0)
+			(layer "F.SilkS")
+			(hide yes)
+			(uuid "dbc0297a-8000-494c-8687-833de691fc0a")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(path "/4daff2d6-628d-5640-9de5-00a2ec4b0f5f")
+		(attr smd)
+		(duplicate_pad_numbers_are_jumpers no)
+		(fp_line
+			(start -0.711252 -0.91)
+			(end 0.711252 -0.91)
+			(stroke
+				(width 0.12)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "75a9ee1c-b0a3-487c-befa-3715b2d8a536")
+		)
+		(fp_line
+			(start -0.711252 0.91)
+			(end 0.711252 0.91)
+			(stroke
+				(width 0.12)
+				(type solid)
+			)
+			(layer "F.SilkS")
+			(uuid "03b78ffc-e2fe-4ef0-b2ff-10f6e49bc9d1")
+		)
+		(fp_rect
+			(start -2.3 -1.15)
+			(end 2.3 1.15)
+			(stroke
+				(width 0.05)
+				(type solid)
+			)
+			(fill no)
+			(layer "F.CrtYd")
+			(uuid "ca13fe3d-a363-4a7e-a875-9449f6e915b6")
+		)
+		(fp_rect
+			(start -1.6 -0.8)
+			(end 1.6 0.8)
+			(stroke
+				(width 0.1)
+				(type solid)
+			)
+			(fill no)
+			(layer "F.Fab")
+			(uuid "bdd0c740-6ac5-4cbb-9804-c2227432cd33")
+		)
+		(fp_text user "${REFERENCE}"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(uuid "36380c33-df42-44b1-8c47-16297abe88ef")
+			(effects
+				(font
+					(size 0.8 0.8)
+					(thickness 0.12)
+				)
+			)
+		)
+		(pad "1" smd roundrect
+			(at -1.475 0)
+			(size 1.15 1.8)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.217391)
+			(net "/+3V3_CARD")
+			(uuid "11022a41-902d-4b59-899f-8508d169fb0e")
+		)
+		(pad "2" smd roundrect
+			(at 1.475 0)
+			(size 1.15 1.8)
+			(layers "F.Cu" "F.Mask" "F.Paste")
+			(roundrect_rratio 0.217391)
+			(net "/GND")
+			(uuid "2099b6b7-bffe-4dff-812e-23aec47ccc19")
+		)
+		(embedded_fonts no)
+		(model "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_1206_3216Metric.step"
+			(offset
+				(xyz 0 0 0)
+			)
+			(scale
+				(xyz 1 1 1)
+			)
+			(rotate
+				(xyz 0 0 0)
+			)
+		)
+	)
 	(footprint "LED_SMD:LED_0603_1608Metric"
 		(layer "F.Cu")
 		(uuid "6d6cfe3d-1b91-4e15-8595-d734b8a15a4b")
@@ -9199,7 +9401,7 @@
 				)
 			)
 		)
-		(property "Value" "8k2"
+		(property "Value" "10k"
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
@@ -9249,7 +9451,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C728930"
+		(property "LCSC" "C29718"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -9261,7 +9463,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "UNI-ROYAL"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -9273,7 +9475,7 @@
 				)
 			)
 		)
-		(property "MPN" "YC164-FR-078K2L"
+		(property "MPN" "4D03WGJ0103T5E"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -9285,7 +9487,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "basic"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -30178,7 +30380,7 @@
 				)
 			)
 		)
-		(property "Value" "8k2"
+		(property "Value" "10k"
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
@@ -30228,7 +30430,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C728930"
+		(property "LCSC" "C29718"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -30240,7 +30442,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "UNI-ROYAL"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -30252,7 +30454,7 @@
 				)
 			)
 		)
-		(property "MPN" "YC164-FR-078K2L"
+		(property "MPN" "4D03WGJ0103T5E"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -30264,7 +30466,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "basic"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -33131,216 +33333,6 @@
 			)
 		)
 	)
-	(footprint "Capacitor_SMD:C_1210_3225Metric"
-		(layer "F.Cu")
-		(uuid "d5a9b467-2276-4cfa-a177-c2968372a057")
-		(at 107.5 122.5)
-		(descr "Capacitor SMD 1210 (3225 Metric), square (rectangular) end terminal, IPC-7351 nominal, (Body size source: IPC-SM-782 page 76, https://www.pcb-3d.com/wordpress/wp-content/uploads/ipc-sm-782a_amendment_1_and_2.pdf)")
-		(tags "capacitor")
-		(property "Reference" "C30"
-			(at 0 0 0)
-			(layer "F.Fab")
-			(uuid "69597460-3b9b-4136-99aa-f8f8eb89a36c")
-			(effects
-				(font
-					(size 0.6 0.6)
-					(thickness 0.1)
-				)
-			)
-		)
-		(property "Value" "100uF"
-			(at 0 0 0)
-			(layer "F.Fab")
-			(hide yes)
-			(uuid "ae4a1c30-3abb-43e7-a280-aad09420d75a")
-			(effects
-				(font
-					(size 0.5 0.5)
-					(thickness 0.08)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 0 0 0)
-			(layer "F.Fab")
-			(hide yes)
-			(uuid "87f8ebfa-ab10-4d05-bf1e-f6f9bcf69dbd")
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 0 0 0)
-			(layer "F.Fab")
-			(hide yes)
-			(uuid "e7d53b7a-5a3b-48f1-93de-ac73cffb18f5")
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "KiLib_Generator" "SMD_2terminal_chip_molded"
-			(at 0 0 0)
-			(layer "F.SilkS")
-			(hide yes)
-			(uuid "0b6b245a-53be-4799-8ef5-69eae32a9dad")
-			(effects
-				(font
-					(size 1 1)
-					(thickness 0.15)
-				)
-			)
-		)
-		(property "Note" "bulk within 20 mm of the slot"
-			(at 0 0 0)
-			(layer "F.SilkS")
-			(hide yes)
-			(uuid "fd1ca781-cf63-4d2b-809e-3d78543f304f")
-			(effects
-				(font
-					(size 1.27 1.27)
-					(thickness 0.15)
-				)
-			)
-		)
-		(property "LCSC" "C49066"
-			(at 0 0 0)
-			(layer "F.SilkS")
-			(hide yes)
-			(uuid "fa6455fa-e8e7-4740-8639-985128f651eb")
-			(effects
-				(font
-					(size 1.27 1.27)
-					(thickness 0.15)
-				)
-			)
-		)
-		(property "Manufacturer" "Samsung"
-			(at 0 0 0)
-			(layer "F.SilkS")
-			(hide yes)
-			(uuid "ecf15c04-9161-466d-9fdd-6941160ebf6f")
-			(effects
-				(font
-					(size 1.27 1.27)
-					(thickness 0.15)
-				)
-			)
-		)
-		(property "MPN" "CL32A107MQVNNNE"
-			(at 0 0 0)
-			(layer "F.SilkS")
-			(hide yes)
-			(uuid "2d966660-6e3e-4508-b1df-2707b4759660")
-			(effects
-				(font
-					(size 1.27 1.27)
-					(thickness 0.15)
-				)
-			)
-		)
-		(property "JLC" "extended"
-			(at 0 0 0)
-			(layer "F.SilkS")
-			(hide yes)
-			(uuid "f02421c7-ffb6-4e67-b214-ff8cff52fb92")
-			(effects
-				(font
-					(size 1.27 1.27)
-					(thickness 0.15)
-				)
-			)
-		)
-		(path "/4daff2d6-628d-5640-9de5-00a2ec4b0f5f")
-		(sheetname "geforce2llm")
-		(sheetfile "geforce2llm.kicad_sch")
-		(attr smd)
-		(duplicate_pad_numbers_are_jumpers no)
-		(fp_line
-			(start -0.711252 -1.36)
-			(end 0.711252 -1.36)
-			(stroke
-				(width 0.12)
-				(type solid)
-			)
-			(layer "F.SilkS")
-			(uuid "d69b2630-c30b-4417-afed-0e09883ea233")
-		)
-		(fp_line
-			(start -0.711252 1.36)
-			(end 0.711252 1.36)
-			(stroke
-				(width 0.12)
-				(type solid)
-			)
-			(layer "F.SilkS")
-			(uuid "f5f5ec44-1f3f-4eda-acdb-5a1de1dcecdf")
-		)
-		(fp_rect
-			(start -2.3 -1.6)
-			(end 2.3 1.6)
-			(stroke
-				(width 0.05)
-				(type solid)
-			)
-			(fill no)
-			(layer "F.CrtYd")
-			(uuid "8e7dbbfd-bb89-4f1f-b7a1-95d7865d9439")
-		)
-		(fp_rect
-			(start -1.6 -1.25)
-			(end 1.6 1.25)
-			(stroke
-				(width 0.1)
-				(type solid)
-			)
-			(fill no)
-			(layer "F.Fab")
-			(uuid "5c0d1f3b-6553-4859-8e15-7e3ef2b1d967")
-		)
-		(fp_text user "${REFERENCE}"
-			(at 0 0 0)
-			(layer "F.Fab")
-			(uuid "11b5aed5-0b03-42af-b5c8-29b9ca6dabe5")
-			(effects
-				(font
-					(size 0.8 0.8)
-					(thickness 0.12)
-				)
-			)
-		)
-		(pad "1" smd roundrect
-			(at -1.475 0)
-			(size 1.15 2.7)
-			(layers "F.Cu" "F.Mask" "F.Paste")
-			(roundrect_rratio 0.217391)
-			(net "/+3V3_CARD")
-			(uuid "6a02da6d-ffa2-4cc5-828e-cdba6b31efcb")
-		)
-		(pad "2" smd roundrect
-			(at 1.475 0)
-			(size 1.15 2.7)
-			(layers "F.Cu" "F.Mask" "F.Paste")
-			(roundrect_rratio 0.217391)
-			(net "/GND")
-			(uuid "58046da3-b30c-45ef-81a0-388f6f44caf5")
-		)
-		(embedded_fonts no)
-		(model "${KICAD10_3DMODEL_DIR}/Capacitor_SMD.3dshapes/C_1210_3225Metric.step"
-			(offset
-				(xyz 0 0 0)
-			)
-			(scale
-				(xyz 1 1 1)
-			)
-			(rotate
-				(xyz 0 0 0)
-			)
-		)
-	)
 	(footprint "Resistor_SMD:R_Array_Convex_4x0603"
 		(layer "F.Cu")
 		(uuid "d7722e80-8f98-4b9d-bdbf-fc85f7c01cf6")
@@ -33358,7 +33350,7 @@
 				)
 			)
 		)
-		(property "Value" "8k2"
+		(property "Value" "10k"
 			(at 0 0 90)
 			(layer "F.Fab")
 			(hide yes)
@@ -33408,7 +33400,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C728930"
+		(property "LCSC" "C29718"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -33420,7 +33412,7 @@
 				)
 			)
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "UNI-ROYAL"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -33432,7 +33424,7 @@
 				)
 			)
 		)
-		(property "MPN" "YC164-FR-078K2L"
+		(property "MPN" "4D03WGJ0103T5E"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)
@@ -33444,7 +33436,7 @@
 				)
 			)
 		)
-		(property "JLC" "extended"
+		(property "JLC" "basic"
 			(at 0 0 90)
 			(layer "F.SilkS")
 			(hide yes)

@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from sexpr import load, children, child  # noqa: E402
 
-from gen_schematic import SCENARIO  # noqa: E402  (one source of truth)
+from gen_schematic import PU, SCENARIO  # noqa: E402  (one source of truth)
 
 
 def netlist(path):
@@ -79,14 +79,14 @@ def main():
         want = r["net"] or None
         check(got == want, f"slot pad {r['pad']}: netlist {got!r}, CSV {want!r}")
 
-    # 2. exactly 20 pulled-up nets, each with exactly one 8k2 to +3V3_CARD
+    # 2. exactly 20 pulled-up nets, each with exactly one PU-value pull-up to +3V3_CARD
     pu_nets = [r["net"] for r in agp if r["treatment"] in ("PU", "FPGA+PU", "FPGA_IN+PU")]
     check(len(pu_nets) == 20, f"{len(pu_nets)} PU nets in CSV, want 20")
     for net in pu_nets:
         ups = []
         for ref, pin in nets.get(net, []):
             c = comps[ref]
-            if c["value"] != "8k2":
+            if c["value"] != PU:
                 continue
             if c["lib"] == "Device:R_Pack04":
                 other = str(9 - int(pin))
@@ -94,15 +94,15 @@ def main():
                     ups.append(ref)
             elif c["lib"] == "Device:R" and other_pin_net(ref, pin) == "+3V3_CARD":
                 ups.append(ref)
-        check(len(ups) == 1, f"{net}: {len(ups)} x 8k2 to +3V3_CARD (want 1)")
-    all_8k2_nets = set()
+        check(len(ups) == 1, f"{net}: {len(ups)} x {PU} to +3V3_CARD (want 1)")
+    all_pu_nets = set()
     for ref, c in comps.items():
-        if c["value"] == "8k2" and c["lib"] == "Device:R_Pack04":
+        if c["value"] == PU and c["lib"] == "Device:R_Pack04":
             for k in range(1, 5):
                 n = net_of(ref, str(k))
                 if n:
-                    all_8k2_nets.add(n)
-    check(all_8k2_nets == set(pu_nets), f"8k2 nets differ from PU list: {sorted(all_8k2_nets ^ set(pu_nets))}")
+                    all_pu_nets.add(n)
+    check(all_pu_nets == set(pu_nets), f"{PU} array nets differ from PU list: {sorted(all_pu_nets ^ set(pu_nets))}")
 
     # 3. CARD_PGOOD: one 10k from +3V3_CARD, one 47k to GND
     pg = nets.get("CARD_PGOOD", [])

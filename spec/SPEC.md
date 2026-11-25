@@ -213,7 +213,7 @@ This is the source of truth. Store it as `agp_pins.csv` and generate the schemat
 
 Positions 22 to 25 and 42 to 45 do not exist on this card (it has both key notches). No pads there.
 
-Legend: **FPGA** = routed to a Nano GPIO on the same side. **PU** = 8.2 k pull-up to `+3V3_CARD`. **NC** = pad present, no net, for mechanical support only. Net names are what the schematic uses.
+Legend: **FPGA** = routed to a Nano GPIO on the same side. **PU** = 10 k pull-up to `+3V3_CARD`. **NC** = pad present, no net, for mechanical support only. Net names are what the schematic uses.
 
 | Pin | Side B signal | Side B treatment | Side A signal | Side A treatment |
 |----|----|----|----|----|
@@ -282,7 +282,7 @@ Counts, for the ERC check: 25 FPGA signals on side A, 24 on side B, plus `CARD_P
 
 ### 5.1 Notes on the table
 
-- **Pull-ups are 8.2 k to `+3V3_CARD`.** The AGP spec says 4 k minimum, 8.2 k typical, 16 k maximum, to Vddq. Rev 2.0's 4.7 k and 10 k mix is replaced by one value. There are **20 pulled-up nets**: 12 on side B (INTB#, REQ#, ST0, ST2, RBF#, SB_STB, AD_STB1, IRDY#, DEVSEL#, PERR#, SERR#, AD_STB0) and 8 on side A (INTA#, GNT#, ST1, PIPE#, WBF#, FRAME#, TRDY#, STOP#). That is five quad 0603 arrays, three on the B side of the slot and two on the A side. Single 0603s are fine anywhere an array makes the routing awkward, especially near B7 (CLK).
+- **Pull-ups are 10 k to `+3V3_CARD`.** The AGP spec says 4 k minimum, 8.2 k typical, 16 k maximum, to Vddq. Rev 2.0's 4.7 k and 10 k mix is replaced by one value. Rev 3.6: 10 k rather than 8.2 k because the 10 k quad array (C29718) is a JLC basic part and the 8.2 k one is extended; 10 k is well inside the range. There are **20 pulled-up nets**: 12 on side B (INTB#, REQ#, ST0, ST2, RBF#, SB_STB, AD_STB1, IRDY#, DEVSEL#, PERR#, SERR#, AD_STB0) and 8 on side A (INTA#, GNT#, ST1, PIPE#, WBF#, FRAME#, TRDY#, STOP#). That is five quad 0603 arrays, three on the B side of the slot and two on the A side. Single 0603s are fine anywhere an array makes the routing awkward, especially near B7 (CLK).
 - **Complement strobes get unpopulated pull-down footprints.** AD_STB0#, AD_STB1# and SB_STB# (A59, A32, A18) only exist for 4x transfers, which this board never does, so they are left floating by default. The NV11 is an AGP 2.0 part though, so each gets a DNP 0603 footprint to GND. Whether to fit them is decided by the section 12.2 diff.
 - **RST# has a 1 k pull-down.** The card must sit in reset while the FPGA is unconfigured or unpowered. 1 k is low enough to beat the Cyclone IV configuration-time weak pull-ups.
 - **GNT# has a pull-up** so the card never sees a grant while the FPGA is unconfigured.
@@ -413,7 +413,7 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
 3. Symbols: AGP slot (from the CSV), DE0-Nano (two 2x20 units, power pins flagged, pin 29 marked no-connect).
 4. Footprints from the generator scripts. Refuse to run if any required measurement is missing.
 5. Schematic: power input, two TPS565208 bucks, card power P-FET, Nano sockets, slot, pull-ups, Vref divider, LEDs, test points, debug header. (Rev 3.3: CopperPilot generates schematic and PCB from a brief written by Claude Code; Claude Code then checks the result against this spec.)
-6. `check_netlist.py`: every row of the CSV matches the netlist, there are exactly 20 PU nets and each has exactly one 8.2 k to `+3V3_CARD`, `CARD_PGOOD` has one 10 k series and one 47 k to GND, no card switch parts and no `+5V_CARD` / `CARD_PWR_EN` nets (Rev 3.6), `AGP_RST_N` has exactly one 1 k to GND, Nano pin 29 has no net, `AGP_CLK` has exactly one series resistor.
+6. `check_netlist.py`: every row of the CSV matches the netlist, there are exactly 20 PU nets and each has exactly one 10 k (`PU`) to `+3V3_CARD`, `CARD_PGOOD` has one 10 k series and one 47 k to GND, no card switch parts and no `+5V_CARD` / `CARD_PWR_EN` nets (Rev 3.6), `AGP_RST_N` has exactly one 1 k to GND, Nano pin 29 has no net, `AGP_CLK` has exactly one series resistor.
 7. ERC clean, then hand the netlist, footprints, board outline, keep-outs and net classes to layout.
 
 ### CopperPilot

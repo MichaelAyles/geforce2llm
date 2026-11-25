@@ -54,12 +54,14 @@ FP = dict(
 # Checked 2026-11-25 with scripts/lcsc_lookup.py. "basic" parts carry no JLC loading fee; each extended
 # part type costs ~$3 to load. Keyed by (value, footprint) for passives, by ref for one-offs.
 # (lcsc, manufacturer, mpn, jlc library type)
+PU = "10k"                      # AGP pull-up value (spec 5.1: 4k min, 16k max); basic 0603x4 array
+
 SRC = {
     ("100nF", FP["C0603"]): ("C14663", "YAGEO", "CC0603KRX7R9BB104", "basic"),
     ("100nF", FP["C0805"]): ("C49678", "YAGEO", "CC0805KRX7R9BB104", "basic"),
     ("10uF", FP["C0805"]): ("C15850", "Samsung", "CL21A106KAYNNNE", "basic"),
     ("22uF", FP["C1206"]): ("C12891", "Samsung", "CL31A226KAHNNNE", "basic"),
-    ("100uF", FP["C1210"]): ("C49066", "Samsung", "CL32A107MQVNNNE", "extended"),   # 6.3 V, on 3.3 V
+    ("100uF", FP["C1206"]): ("C15008", "Samsung", "CL31A107MQHNNNE", "basic"),      # 6.3 V, on 3.3 V
     ("100uF 25V", FP["CP8"]): ("C134705", "Lelon", "SG-101M1EBK-0807", "extended"),
     ("red", FP["LED"]): ("C2286", "Hubei KENTO", "KT-0603R", "basic"),
     ("4k7", FP["R0603"]): ("C23162", "UNI-ROYAL", "0603WAF4701T5E", "basic"),
@@ -79,7 +81,7 @@ SRC = {
     ("1k", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
     ("1k0", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
     ("470R", FP["R0805"]): ("C17710", "UNI-ROYAL", "0805W8F4700T5E", "basic"),
-    ("8k2", FP["RN4"]): ("C728930", "YAGEO", "YC164-FR-078K2L", "extended"),
+    ("10k", FP["RN4"]): ("C29718", "UNI-ROYAL", "4D03WGJ0103T5E", "basic"),     # AGP PU range 4k-16k
     ("SMBJ15A", FP["SMB"]): ("C113988", "MDD", "SMBJ15A", "extended"),
     ("SS14", FP["SMA"]): ("C2480", "MDD", "SS14", "basic"),
     ("1N4148W", FP["SOD123"]): ("C81598", "Semtech", "1N4148W", "basic"),
@@ -278,7 +280,7 @@ def circuit():
             for k, r in enumerate(grp, start=1):
                 nets[str(k)] = r["net"]
                 nets[str(9 - k)] = "+3V3_CARD"
-            P.append(Part(ref("RN"), "Device:R_Pack04", "8k2", FP["RN4"], nets, b,
+            P.append(Part(ref("RN"), "Device:R_Pack04", PU, FP["RN4"], nets, b,
                           fields={"Note": f"side {side} pull-ups: " + ", ".join(r['pad'] for r in grp)}))
     for r in agp:
         if r["treatment"] == "FPGA+PD1K":
@@ -296,7 +298,7 @@ def circuit():
         C("+3V3_CARD", "GND", "100nF", b, note=f"at slot position {pos}")
     C("+5V", "GND", "100nF", b, note="at B2/B3")
     C("+12V_CARD", "GND", "100nF", b, FP["C0805"], note="at A1")
-    C("+3V3_CARD", "GND", "100uF", b, FP["C1210"], note="bulk within 20 mm of the slot")
+    C("+3V3_CARD", "GND", "100uF", b, FP["C1206"], note="bulk within 20 mm of the slot")
 
     b = "Mechanical (spec 7.5)"
     for note in ("leg", "leg", "leg", "leg"):          # H5 (card support) dropped Rev 3.6: bracket TBD off-board
