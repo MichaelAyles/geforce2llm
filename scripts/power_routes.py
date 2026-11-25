@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+SUPERSEDED on the routed board (2026-11-25): Mike rerouted +5V along the south edge and ungrouped this
+script's output, so rerunning it would add a second copy. Kept for the record; do not run on
+kicad/geforce2llm.kicad_pcb.
 """Hand-planned power copper, drawn by script so it can be redrawn after placement moves. Idempotent: everything
 lives in PCB group "auto_power" (emptied and redrawn each run). Unlocked: autoroute.py fixes the
 auto_* groups for freerouting in the export only.

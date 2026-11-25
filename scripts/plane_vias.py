@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+
+SUPERSEDED on the routed board (2026-11-25): Mike rerouted +5V along the south edge and ungrouped this
+script's output, so rerunning it would add a second copy. Kept for the record; do not run on
+kicad/geforce2llm.kicad_pcb.
 """Drop a via (plus a short stub) next to every SMD pad on a plane net, so the pad reaches its plane.
 Freerouting does not reliably make plane connections itself. System python3 (pcbnew). Idempotent: vias and
 stubs this script made carry the PCB group "auto_plane_vias" and are replaced on every run.
