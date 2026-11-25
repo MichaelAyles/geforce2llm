@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hand-planned power copper, drawn by script so it can be redrawn after placement moves. Idempotent: everything
-lives in PCB group "auto_power" (emptied and redrawn each run) and is LOCKED, so freerouting keeps it.
+lives in PCB group "auto_power" (emptied and redrawn each run). Unlocked: autoroute.py fixes the
+auto_* groups for freerouting in the export only.
 System python3 (pcbnew).
 
   python3 scripts/power_routes.py [board]
@@ -69,7 +70,6 @@ def main():
             t.SetWidth(MM(w))
             t.SetLayer(getattr(pcbnew, layer))
             t.SetNet(ni)
-            t.SetLocked(True)
             b.Add(t)
             grp.AddItem(t)
             length[net] = length.get(net, 0) + pcbnew.ToMM(t.GetLength())
@@ -79,7 +79,6 @@ def main():
         v.SetWidth(MM(VIA[0]))
         v.SetDrill(MM(VIA[1]))
         v.SetNet(b.FindNet("/" + net))
-        v.SetLocked(True)
         b.Add(v)
         grp.AddItem(v)
 

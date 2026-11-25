@@ -24,6 +24,11 @@ def export(board=BOARD, dsn="/tmp/fr/board.dsn"):
     for layer in (pcbnew.In1_Cu, pcbnew.In2_Cu):
         b.SetLayerType(layer, pcbnew.LT_POWER)
     pcbnew.SaveBoard(board, b)
+    for g in b.Groups():                     # scripted power copper and plane vias: fixed for the router only,
+        if g.GetName() in ("auto_power", "auto_plane_vias"):          # the saved board stays unlocked
+            for it in g.GetItems():
+                if it.Type() in (pcbnew.PCB_TRACE_T, pcbnew.PCB_VIA_T):
+                    it.SetLocked(True)
     pathlib.Path(dsn).parent.mkdir(parents=True, exist_ok=True)
     assert pcbnew.ExportSpecctraDSN(b, dsn), "DSN export failed"
     print("wrote", dsn)

@@ -128,7 +128,6 @@ def main():
             v.SetWidth(MM(VIA_D))
             v.SetDrill(MM(VIA_DRILL))
             v.SetNet(p.GetNet())
-            v.SetLocked(True)                                # exported as protected: freerouting keeps it
             b.Add(v)
             grp.AddItem(v)
             t = pcbnew.PCB_TRACK(b)
@@ -137,7 +136,6 @@ def main():
             t.SetWidth(MM(STUB_W))
             t.SetLayer(layer)
             t.SetNet(p.GetNet())
-            t.SetLocked(True)
             b.Add(t)
             grp.AddItem(t)
             obstacles.append((vx - VIA_D / 2, vy - VIA_D / 2, vx + VIA_D / 2, vy + VIA_D / 2, net, ALL))
