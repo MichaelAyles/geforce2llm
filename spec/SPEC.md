@@ -10,7 +10,7 @@ Rev 3.4 (2026-11-25) changes, from the AGP card-edge research (`refs/AGP_CARD_ED
 
 Rev 3.3 (2026-11-24) changes, from the reference extraction and Quartus pin check (`refs/REPORT.md`, `fpga/QUARTUS_CHECK.md`):
 
-- Power: the two TPS54x31 bucks are replaced by two 7805-pinout TO-220 through-hole footprints (12 V to 5 V, then 5 V to 3.3 V) that take drop-in switching modules. No enable dividers, no UVLO (section 4.3).
+- Power: two TPS565208 bucks on the board, both from 12 V (12 V to 5 V, 12 V to 3.3 V). The 3.3 V buck is enabled from the relay-switched `+5V_CARD` (section 4.3).
 - Card power is switched by one relay under FPGA control, `CARD_PWR_EN`, default off (section 4.7).
 - Section 6: input-only pins are used for INTA# and REQ# only where they sit at the slot's pin-1 end of their header. The Nano's two pin-1 corners are diagonally opposite, so the rule as written in 3.2 forced one of them to about 80 mm. No bus signal goes on a JB pin between `AGP_CLK` and the header end.
 - Section 8: forwarded clock must lead the data (PLL phase offset), and the PCI clamp diodes are noted.
@@ -111,7 +111,7 @@ Calipers and a meter. No open design I found covers these.
 | M11 | Wall wart: plug size, polarity, no-load voltage, rated current | Jack choice, whether 12 V may go to the card | 5.5/2.1 mm, centre positive, 11.4 to 12.6 V, 2 A or more |
 | M12 | Tallest thing on top of the Nano between the headers, and whether the 2x13 header and 2-pin power header are on the top or bottom face. Also the height of the 2-pin power header at the USB end, GPIO-1 side: a reference model puts it 10.7 mm tall, which would clear the carrier by about 0.3 mm | Collision with the tab and with the carrier underside | UNVERIFIED |
 | M13 | With a USB cable plugged into the Nano: how far the plug and boot stick out past the board edge, and their height above the Nano's top surface | The card tab and the carrier legs must clear the cable at the end where the slot overhangs the Nano | none |
-| M14 | Regulator modules: part number, pinout (must be 78xx: IN, GND, OUT), rated output current, maximum capacitive load, height, for the 12 V to 5 V and 5 V to 3.3 V modules | U1/U2 footprints, current budget, output cap limit | 3.3 V module should be 3 A or more |
+| M14 | Card 3.3 V current, measured at bring-up (thermocouple on U2) | whether U2 stays a TPS565208 or moves to a TPS56637 | 4 A continuous is the TPS565208 thermal limit |
 
 ---
 
@@ -122,16 +122,16 @@ Calipers and a meter. No open design I found covers these.
 | Net | Source | Load | Design current |
 |-----|--------|------|------|
 | `+12V_IN` | Barrel jack J1, after fuse and switch | U1, optional card 12 V | 2.5 A |
-| `+5V` | U1, 12 V to 5 V module in a 7805 TO-220 footprint | Nano VCC_SYS, relay coil, relay K1 contacts | per module rating (M14) |
-| `+5V_CARD` | `+5V` through relay K1 (section 4.7) | Card B2/B3, U2 input | per module rating (M14) |
-| `+3V3_CARD` | U2, 5 V to 3.3 V module in a 7805 TO-220 footprint | Card VCC3.3 and Vddq pins, all bus pull-ups, Vref divider | 4 A wanted; per module rating (M14) |
+| `+5V` | U1, TPS565208 12 V to 5 V | Nano VCC_SYS, relay coil, relay K1 contacts | 4 A (thermal) |
+| `+5V_CARD` | `+5V` through relay K1 (section 4.7) | Card B2/B3, U2 enable | 2 A (slot limit) |
+| `+3V3_CARD` | U2, TPS565208 12 V to 3.3 V, enabled by `+5V_CARD` | Card VCC3.3 and Vddq pins, all bus pull-ups, Vref divider | 4 A wanted (thermal limit, M14) |
 | `+12V_CARD` | `+12V_IN` through solder jumper JP1 | Card A1 | 1 A max, default open |
 | `NANO_VSYS` | `+5V` through Schottky D3 and jumper JP2 | Nano header pin 11 on both sockets | 0.5 A |
 | `GND` | | Everything, one net | |
 
 The AGP slot limits are 6 A on 3.3 V, 2 A on 5 V and 1 A on 12 V. A GeForce2 MX is a small passive card, so 4 A on 3.3 V is generous.
 
-U1 carries everything: the Nano, the relay coil, the card's 5 V, and U2's input. U2's input current is roughly the 3.3 V load times 3.3/5 divided by U2's efficiency. Check both module ratings against this before layout (M14).
+U1 carries the Nano, the relay coil and the card's 5 V. U2 runs from 12 V directly, so the 3.3 V load does not pass through U1. At 4 A out, U2 draws about 1.2 A from 12 V.
 
 ### 4.2 Input stage
 
@@ -141,14 +141,21 @@ If M11 shows the wall wart is unregulated (no-load above 12.6 V), JP1 stays open
 
 ### 4.3 Regulators
 
-U1 (12 V to 5 V) and U2 (5 V to 3.3 V) are footprints only: standard TO-220 7805 through-hole footprints, pin 1 IN, pin 2 GND, pin 3 OUT, 2.54 mm pitch. Mike fits drop-in switching modules that use the 78xx pinout. Confirm each module's pinout matches before fitting (M14).
+Two TPS565208 synchronous bucks (TSOT-23-6, 5 A, D-CAP2, about 500 kHz, no compensation), both fed from `+12V_IN`: U1 makes `+5V`, U2 makes `+3V3_CARD`. Values follow TI's data sheet Fig 14 and Table 2.
 
-- No enable pins, no UVLO dividers, no sequencing.
-- Input cap at each module: 10 uF ceramic plus whatever the module datasheet asks for. Output caps per the module datasheet.
-- Keep the total capacitance on each output under the module's maximum capacitive load (M14). On `+3V3_CARD` that total includes the bulk cap, all the 100 nF decoupling and the card's own capacitors. If the limit is tight, drop the 220 uF.
-- Leave room above and around each module for its height and any heatsink tab. Keep both at the end of the board furthest from the slot.
+Pins are 1 GND, 2 SW, 3 VIN, 4 VFB, 5 EN, 6 VBST. Each copy has:
+- L: 3.3 uH, Changjiang FXL0630-3R3-M (7 x 6.6 mm, Isat about 8.7 A). TI allows 2.2 to 4.7 uH. Ripple at 12 V in is 1.6 A p-p on 5 V and 1.3 A p-p on 3.3 V, so the peak at 4 A is about 4.8 A, inside the 5.3 A minimum valley current limit.
+- Input: 2 x 10 uF 25 V 0805 plus 100 nF 0805 placed tight across pins 3 and 1.
+- 100 nF 0805 from VBST to SW.
+- Output: 3 x 22 uF 25 V 1206. That is 66 uF nominal, about 35 to 45 uF after DC bias, inside TI's 20 to 68 uF range. No feed-forward cap.
+- Feedback: VOUT = 0.76 V x (1 + R1/R2), R2 = 10k. R1 = 54.9k gives 4.93 V (U1) and R1 = 33.2k gives 3.28 V (U2).
+- EN: U1 EN has 10k to `+12V_IN`. U2 EN has 10k to `+5V_CARD`, so K1 (4.7) switches the card's 3.3 V along with its 5 V, and 3.3 V comes up after 5 V. EN has an internal pull-down of about 245k, rated to 19 V. The pin is never left floating.
 
-Output caps, subject to the limit above: 2 x 47 uF ceramic plus one 220 uF polymer or electrolytic on `+3V3_CARD`. 2 x 22 uF ceramic on `+5V`.
+Limits and layout:
+- VIN is 4.5 to 17 V operating, 19 V absolute maximum. Use a regulated switching 12 V adapter (M11). The SMBJ15A clamps at about 24 V under surge, which is above the 19 V maximum: it only catches short transients.
+- At 4 A, heat in the SOT-23-6 sets the limit (theta JA 96 C/W on TI's board), not the 5 A rating. Give each IC large GND and VIN copper on both layers with vias around pin 1, and put a thermocouple on it during bring-up. If `+3V3_CARD` needs 4 A or more continuously, use the TPS56637 (6 A, VQFN-HR, C841386, not yet specified).
+- The input loop (C 100 nF across pins 3 and 1, the 10 uF caps just behind) is the loop that matters. Keep the SW copper small: pin 2 to L only, with the bootstrap cap beside it. Route VFB from R1/R2 at the IC, sense VOUT at the output caps, and keep it away from SW and L. VIN, VOUT and GND copper at least 2 mm wide.
+- `+3V3_CARD` also carries the 100 uF slot bulk (7.4) and the card's own capacitance, which takes the total past TI's 68 uF table. D-CAP2 is specified stable with low-ripple ceramic outputs, but check the startup and a load step on the scope at bring-up. C at the slot can be left unfitted if needed.
 
 ### 4.4 Powering the Nano
 
@@ -173,7 +180,7 @@ Four LEDs: 12 V, 5 V, `+5V_CARD`, 3.3 V. Loop test points on every rail, plus th
 
 ### 4.7 Card power relay
 
-One relay, K1, switches `+5V` to `+5V_CARD`. That removes the card's 5 V and U2's input together, so the FPGA can power the card on and off as a whole while the Nano stays up.
+One relay, K1, switches `+5V` to `+5V_CARD`. That removes the card's 5 V and U2's enable together, so the FPGA can power the card on and off as a whole while the Nano stays up.
 
 - K1: SPST-NO or SPDT, 5 V coil, contacts rated at least 5 A DC. A common 10 A sugar-cube relay is fine.
 - Coil driven from `+5V` by an N-channel MOSFET (2N7002 class, logic-level at 3.3 V) from FPGA pin `CARD_PWR_EN`, with a 100 k gate pull-down. Flyback diode across the coil.
@@ -389,7 +396,7 @@ For the PCI master itself, start from the OpenCores PCI bridge (section 12.3) in
 2. `agp_pins.csv` transcribed from section 5, then a test that counts: 25 side A FPGA nets, 24 side B, 17 `+3V3_CARD` pads, 2 `+5V_CARD`, 1 `+12V_CARD`, 16 GND pads, 0 pads at 22 to 25 or 42 to 45.
 3. Symbols: AGP slot (from the CSV), DE0-Nano (two 2x20 units, power pins flagged, pin 29 marked no-connect).
 4. Footprints from the generator scripts. Refuse to run if any required measurement is missing.
-5. Schematic: power input, two 7805-footprint regulators, card power relay, Nano sockets, slot, pull-ups, Vref divider, LEDs, test points, debug header. (Rev 3.3: CopperPilot generates schematic and PCB from a brief written by Claude Code; Claude Code then checks the result against this spec.)
+5. Schematic: power input, two TPS565208 bucks, card power relay, Nano sockets, slot, pull-ups, Vref divider, LEDs, test points, debug header. (Rev 3.3: CopperPilot generates schematic and PCB from a brief written by Claude Code; Claude Code then checks the result against this spec.)
 6. `check_netlist.py`: every row of the CSV matches the netlist, there are exactly 20 PU nets and each has exactly one 8.2 k to `+3V3_CARD`, `CARD_PGOOD` has one 10 k series and one 47 k to GND, `CARD_PWR_EN` has one 100 k to GND and drives exactly one MOSFET gate, `AGP_RST_N` has exactly one 1 k to GND, Nano pin 29 has no net, `AGP_CLK` has exactly one series resistor.
 7. ERC clean, then hand the netlist, footprints, board outline, keep-outs and net classes to layout.
 
@@ -421,7 +428,7 @@ DRC clean with `kicad-cli`, re-run `check_netlist.py`, generate `pins.qsf`, gerb
 
 ## 11. Open questions
 
-0. M14, the regulator modules: part numbers, pinout, rated output current and maximum capacitive load for the 12 to 5 V and the 5 to 3.3 V modules. A 1 A module on 3.3 V may be too small for the card.
+0. M14, the card's real 3.3 V current. The TPS565208 in SOT-23-6 is thermally limited near 4 A. If the card needs more, U2 becomes a TPS56637.
 1. M7, the row parity, is the one that can silently wreck the board. The footprint generator takes it as a parameter for that reason.
 2. Whether this specific card's bus logic is happy at 33 MHz. The spec says it must be. A real card may differ.
 3. Whether the Nano has anything tall on its top face under the slot line (M12). If it does, the fallback is taller stacking sockets or sliding the slot along.

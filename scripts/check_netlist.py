@@ -146,9 +146,21 @@ def main():
         got = net_of("NANO1", f"{r['header']}_{r['header_pin']}")
         check(got == r["port"], f"Nano {r['header']}_{r['header_pin']}: {got!r}, plan says {r['port']!r}")
 
-    # 9. regulators: 78xx pinout and rails
-    check((net_of("U1", "1"), net_of("U1", "2"), net_of("U1", "3")) == ("+12V_IN", "GND", "+5V"), "U1 pins")
-    check((net_of("U2", "1"), net_of("U2", "2"), net_of("U2", "3")) == ("+5V_CARD", "GND", "+3V3_CARD"), "U2 pins")
+    # 9. regulators: TPS565208 (1 GND, 2 SW, 3 VIN, 4 VFB, 5 EN, 6 VBST), rails, feedback, EN source
+    for u, l, vout, en_src, r1 in (("U1", "L1", "+5V", "+12V_IN", "54k9"), ("U2", "L2", "+3V3_CARD", "+5V_CARD", "33k2")):
+        check(comps[u]["value"] == "TPS565208", f"{u} is TPS565208")
+        check((net_of(u, "1"), net_of(u, "3")) == ("GND", "+12V_IN"), f"{u} GND/VIN")
+        sw = net_of(u, "2")
+        check(sorted(nets.get(sw, [])) == sorted([(u, "2"), (l, "1")] + [n for n in nets.get(sw, []) if n[0].startswith("C")])
+              and net_of(l, "2") == vout, f"{u} SW -> {l} -> {vout}")
+        boot = [r for r, _ in nets.get(net_of(u, "6"), []) if r.startswith("C")]
+        check(len(boot) == 1 and {net_of(boot[0], "1"), net_of(boot[0], "2")} == {net_of(u, "6"), sw}, f"{u} VBST cap to SW")
+        fb = [(r, comps[r]["value"]) for r, _ in nets.get(net_of(u, "4"), []) if r.startswith("R")]
+        top = [r for r, v in fb if v == r1 and vout in (net_of(r, "1"), net_of(r, "2"))]
+        bot = [r for r, v in fb if v == "10k" and "GND" in (net_of(r, "1"), net_of(r, "2"))]
+        check(len(top) == 1 and len(bot) == 1, f"{u} feedback {r1}/10k: {fb}")
+        en = [r for r, _ in nets.get(net_of(u, "5"), []) if r.startswith("R")]
+        check(len(en) == 1 and en_src in (net_of(en[0], "1"), net_of(en[0], "2")), f"{u} EN pulled up from {en_src}")
 
     # 10. no net with only one node except deliberate test points
     singles = [n for n, nodes in nets.items() if len(nodes) == 1 and not n.startswith("unconnected-")]

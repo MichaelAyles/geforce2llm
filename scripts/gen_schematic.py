@@ -34,14 +34,15 @@ FP = dict(
     C1206="Capacitor_SMD:C_1206_3216Metric", C1210="Capacitor_SMD:C_1210_3225Metric",
     CP8="Capacitor_THT:CP_Radial_D8.0mm_P3.50mm", RN4="Resistor_SMD:R_Array_Convex_4x0603",
     LED="LED_SMD:LED_0603_1608Metric", TO220="Package_TO_SOT_THT:TO-220-3_Vertical",
-    SOT23="Package_TO_SOT_SMD:SOT-23", SMA="Diode_SMD:D_SMA", SMB="Diode_SMD:D_SMB", SOD123="Diode_SMD:D_SOD-123",
+    SOT23="Package_TO_SOT_SMD:SOT-23", TSOT6="Package_TO_SOT_SMD:TSOT-23-6",
+    L0630="Inductor_SMD:L_Changjiang_FXL0630", SMA="Diode_SMD:D_SMA", SMB="Diode_SMD:D_SMB", SOD123="Diode_SMD:D_SOD-123",
     RELAY="Relay_THT:Relay_SPST_SANYOU_SRD_Series_Form_A",
     SJ_OPEN="Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm",
     SJ_BRIDGED="Jumper:SolderJumper-2_P1.3mm_Bridged_RoundedPad1.0x1.5mm",
     HDR1x2="Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
     HDR2x5="Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical",
     JACK="Connector_BarrelJack:BarrelJack_Horizontal",
-    FUSE="Fuse:Fuseholder_Clip-5x20mm_Littelfuse_100_Inline_P20.50x4.60mm_D1.30mm_Horizontal",
+    FUSE="geforce2llm:Fuseholder_Clip-5x20mm_Littelfuse_100_Inline_P20.50x4.60mm_D1.30mm_Horizontal",
     XH2="Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical",
     TP_LOOP="TestPoint:TestPoint_Loop_D2.50mm_Drill1.0mm", TP_PAD="TestPoint:TestPoint_Pad_D1.0mm",
     M3="MountingHole:MountingHole_3.2mm_M3",
@@ -56,19 +57,20 @@ FP = dict(
 SRC = {
     ("100nF", FP["C0603"]): ("C14663", "YAGEO", "CC0603KRX7R9BB104", "basic"),
     ("100nF", FP["C0805"]): ("C49678", "YAGEO", "CC0805KRX7R9BB104", "basic"),
-    ("10uF 25V", FP["C1206"]): ("C13585", "Samsung", "CL31A106KBHNNNE", "basic"),   # 50 V part
     ("10uF", FP["C0805"]): ("C15850", "Samsung", "CL21A106KAYNNNE", "basic"),
     ("22uF", FP["C1206"]): ("C12891", "Samsung", "CL31A226KAHNNNE", "basic"),
-    ("47uF", FP["C1206"]): ("C96123", "Samsung", "CL31A476MPHNNNE", "basic"),       # 10 V, on 3.3 V
     ("100uF", FP["C1210"]): ("C49066", "Samsung", "CL32A107MQVNNNE", "extended"),   # 6.3 V, on 3.3 V
     ("100uF 25V", FP["CP8"]): ("C134705", "Lelon", "SG-101M1EBK-0807", "extended"),
-    ("220uF polymer", FP["CP8"]): ("C160181", "AISHI", "SPZ1EM221F11O00RAXXX", "extended"),
     ("red", FP["LED"]): ("C2286", "Hubei KENTO", "KT-0603R", "basic"),
     ("4k7", FP["R0603"]): ("C23162", "UNI-ROYAL", "0603WAF4701T5E", "basic"),
     ("1k5", FP["R0603"]): ("C22843", "UNI-ROYAL", "0603WAF1501T5E", "basic"),
     ("680R", FP["R0603"]): ("C23228", "UNI-ROYAL", "0603WAF6800T5E", "basic"),
     ("100k", FP["R0603"]): ("C25803", "UNI-ROYAL", "0603WAF1003T5E", "basic"),
     ("33R", FP["R0603"]): ("C23140", "UNI-ROYAL", "0603WAF330JT5E", "basic"),
+    ("54k9", FP["R0603"]): ("C23077", "UNI-ROYAL", "0603WAF5492T5E", "basic"),
+    ("33k2", FP["R0603"]): ("C23003", "UNI-ROYAL", "0603WAF3322T5E", "basic"),
+    ("TPS565208", FP["TSOT6"]): ("C2650336", "TI", "TPS565208DDCR", "extended"),
+    ("3.3uH", FP["L0630"]): ("C167219", "Changjiang", "FXL0630-3R3-M", "extended"),
     ("10k", FP["R0603"]): ("C25804", "UNI-ROYAL", "0603WAF1002T5E", "basic"),
     ("47k", FP["R0603"]): ("C25819", "UNI-ROYAL", "0603WAF4702T5E", "basic"),
     ("1k", FP["R0603"]): ("C21190", "UNI-ROYAL", "0603WAF1001T5E", "basic"),
@@ -172,18 +174,29 @@ def circuit():
         TP("GND", b)
 
     # --- 4.3 regulators
-    b = "Regulators (spec 4.3, M14)"
-    P.append(Part("U1", "Regulator_Linear:L7805", "12V->5V SMPS module, 78xx pinout", FP["TO220"],
-                  {"1": "+12V_IN", "2": "GND", "3": "+5V"}, b, fields={"Note": "drop-in module; rating per M14"}))
-    C("+12V_IN", "GND", "10uF 25V", b, FP["C1206"], note="U1 input")
-    C("+5V", "GND", "22uF", b, FP["C1206"])
-    C("+5V", "GND", "22uF", b, FP["C1206"])
-    P.append(Part("U2", "Regulator_Linear:L7805", "5V->3.3V SMPS module, 78xx pinout", FP["TO220"],
-                  {"1": "+5V_CARD", "2": "GND", "3": "+3V3_CARD"}, b, fields={"Note": "drop-in module; rating per M14"}))
-    C("+5V_CARD", "GND", "10uF", b, FP["C0805"], note="U2 input")
-    C("+3V3_CARD", "GND", "47uF", b, FP["C1206"])
-    C("+3V3_CARD", "GND", "47uF", b, FP["C1206"])
-    C("+3V3_CARD", "GND", "220uF polymer", b, FP["CP8"], pol=True, note="drop if over U2 max capacitive load (M14)")
+    b = "Regulators (spec 4.3)"
+    def BUCK(u, l, vout, r1, en_from, en_note):
+        """TPS565208 per TI SLVSD95 Fig 14 / Table 2: VOUT = 0.76 V x (1 + R1/R2), R2 = 10k."""
+        sw, bst, fb, en = f"{u}_SW", f"{u}_BST", f"{u}_FB", f"{u}_EN"
+        P.append(Part(u, "Regulator_Switching:TPS565208", "TPS565208", FP["TSOT6"],
+                      {"1": "GND", "2": sw, "3": "+12V_IN", "4": fb, "5": en, "6": bst}, b,
+                      fields={"Note": f"12V -> {vout.strip('+')}; VIN 4.5-17 V, 19 V abs max"}))
+        P.append(Part(l, "Device:L", "3.3uH", FP["L0630"], {"1": sw, "2": vout}, b,
+                      fields={"Note": "keep the SW copper small: pin 2 to here only"}))
+        C("+12V_IN", "GND", "10uF", b, FP["C0805"], note=f"{u} input")
+        C("+12V_IN", "GND", "10uF", b, FP["C0805"], note=f"{u} input")
+        C("+12V_IN", "GND", "100nF", b, FP["C0805"], note=f"{u} input: tight across pins 3 and 1")
+        C(bst, sw, "100nF", b, FP["C0805"], note=f"{u} bootstrap, VBST to SW")
+        for _ in range(3):
+            C(vout, "GND", "22uF", b, FP["C1206"], note=f"{u} output")
+        R(en_from, en, "10k", b, note=en_note)
+        R(vout, fb, r1, b, note=f"{u} VFB top; sense VOUT at the output caps")
+        R(fb, "GND", "10k", b, note=f"{u} VFB bottom")
+
+    BUCK("U1", "L1", "+5V", "54k9", "+12V_IN", "U1 EN pull-up (EN has ~245k internal pull-down)")
+    BUCK("U2", "L2", "+3V3_CARD", "33k2", "+5V_CARD",
+         "U2 EN from +5V_CARD: K1 switches the 3.3 V rail too (spec 4.7)")
+    C("+5V_CARD", "GND", "10uF", b, FP["C0805"], note="card 5 V bulk")
     R("+3V3_CARD", "GND", "470R", b, FP["R0805"], note="bleed, spec 4.5")
     LED("+5V", "1k5", b)
     LED("+5V_CARD", "1k5", b)
