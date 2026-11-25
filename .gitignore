@@ -13,3 +13,8 @@ fpga/build/
 fp-info-cache
 kicad/preview_assembly.kicad_pcb
 kicad/preview_assembly.kicad_prl
+fpga/larsen/db/
+fpga/larsen/incremental_db/
+fpga/larsen/output_files/
+fpga/larsen/*.qpf
+fpga/larsen/*.qws
