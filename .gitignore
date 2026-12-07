@@ -23,3 +23,6 @@ hw/fab/ipc/
 .history/
 *-backups/
 .playwright-mcp/
+
+# personal write-ups, not part of the repo
+blog/

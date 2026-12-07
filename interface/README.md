@@ -21,6 +21,8 @@ make -C fpga            # build (first time: pulls docker.io/raetro/quartus:21.1
 make -C fpga program    # load into FPGA RAM only; a USB power cycle restores the flash image
 python3 host/agp.py status
 python3 host/agp.py id  # expect vendor 0x10DE, device 0x0110 (GeForce2 MX/MX 400) or 0x0111
+python3 host/agp.py setup   # map BAR0 at 0xE0000000, BAR1 at 0xD0000000, enable decode
+python3 host/agp.py boot    # PMC_BOOT_0
 python3 host/grab.py frame.png
 ```
 
@@ -31,16 +33,11 @@ debug LEDs show, from DBG0: power good, reset released, ready, busy, last status
 The JTAG link is slow (a few ms per transaction), which is fine for config space and a VBIOS POST, but not
 for bulk transfers. A faster link comes later.
 
-## Known board fault
-
-AD2 and AD4 are shorted (found by `fpga/shorttest`, most likely solder between card fingers A62 and A63 on the
-carrier's bottom face). Until it is fixed, `agp.py` refuses transactions that would drive those two lines to
-different levels and flags read data where they differ. Config register 0x00 is safe either way.
-
 ## Road to "hello world"
 
-1. Config read of the vendor/device ID.
+1. Config read of the vendor/device ID. Done: 0x011010DE (GeForce2 MX/MX 400, MSI MS-8816).
 2. Map BAR0 (registers) and BAR1 (framebuffer), enable memory and IO decode, read the PMC boot register.
+   Done: `agp.py setup`, `agp.py boot` reads PMC_BOOT_0 = 0x011000A1 (NV11 A1).
 3. Read the VBIOS through the expansion ROM BAR.
 4. POST the card: run the VBIOS init in an x86 emulator on the PC, forwarding its IO and memory accesses over
    the link.
