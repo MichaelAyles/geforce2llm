@@ -46,7 +46,7 @@ module top (
     input  wire        AGP_SERR_N,
     inout  wire [7:0]  DBG
 );
-    localparam [5:0] BUILD_ID = 6'd6;
+    localparam [5:0] BUILD_ID = 6'd7;
 
     // ---------------------------------------------------------------- clocks: 33.33 MHz logic, forwarded clock 2 ns ahead
     wire [4:0] pll_clk;

@@ -12,7 +12,10 @@ fpga/          PCI host for the DE0-Nano (Quartus 21.1.1 in a container)
   teensy_link.v  the J3 link from a Teensy 4.1 (frames in, responses out)
   sim/           iverilog test of teensy_link.v (cd fpga/sim; iverilog -g2012 -o tb.vvp tb.v dcfifo_model.v ../teensy_link.v; vvp tb.vvp)
   gen_pins.py    pins.qsf from the pin plan, cross-checked against the PCB
-teensy/        Teensy 4.1 firmware: USB serial <-> J3 (PlatformIO: pio run -t upload)
+teensy/        Teensy 4.1 firmware (PlatformIO), all on lib/j3link (the J3 link as a C API):
+  src/bridge/    USB serial <-> J3, driven by host/teensy.py (pio run -e bridge -t upload)
+  src/post/      the bridge plus the VBIOS POST run on the Teensy (pio run -e post)
+  src/doom/      Doom, drawing through the GeForce (pio run -e doom)
 host/
   agp.py         config / memory / IO transactions over JTAG
   teensy.py      the same over the Teensy link
@@ -52,12 +55,13 @@ Teensy cable: hw/placement page, "Teensy 4.1 cable · J3" panel (100 ohm in seri
 only, no power wires). The firmware leaves every pin as an input until `teensy.py enable`.
 
 ```
-cd teensy && pio run -t upload       # flash (press the Teensy's button the first time)
+cd teensy && pio run -e bridge -t upload   # flash (press the Teensy's button the first time)
 python3 host/teensy.py ident         # firmware and pin check
 python3 host/teensy.py enable        # drive the link (FPGA build 5 or later must be loaded)
 python3 host/teensy.py ping          # round trip through the FPGA executor
 python3 host/teensy.py id            # config read of the card's ID over the link
-python3 host/teensy.py bench 100000  # raw link throughput
+python3 host/teensy.py bench 100000  # raw link throughput, one frame per record
+python3 host/teensy.py bburst 1000000 # burst frames (build 7): framebuffer writes, 9 nibbles a word
 ```
 
 ## Road to "hello world"

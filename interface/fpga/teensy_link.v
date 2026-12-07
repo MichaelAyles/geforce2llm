@@ -15,7 +15,14 @@
 //   [71:0] record {cmd, be_n, addr, wdata} as the JTAG stream   [75:72] flags (bit 0: respond)   [79:76] 4'hA
 //   [87:80] checksum: the sum of bytes 0-9, mod 256
 // A frame with a bad marker or checksum, or cut short by a new VALID, is dropped and counted; a floating J3
-// (no Teensy) therefore never reaches the bus. READY = room for at least 64 more frames.
+// (no Teensy) therefore never reaches the bus. READY = room for at least 64 more records.
+//
+// Burst (2.4x the write rate): a header frame as above but with marker 4'hB, whose record gives cmd, be_n and the
+// first address, and whose wdata[15:0] is the word count n (1-65535); flags bit 1 = keep the address (a FIFO-like
+// port) instead of adding 4 per word. Then n words of 9 nibbles each, VALID low: 8 data nibbles (least
+// significant first) and a check nibble = (sum of the 8 data nibbles + the word's index) mod 16. Each word becomes
+// one record {cmd, be_n, addr + 4i, data}. A word that fails its check ends the burst (counted bad; the words
+// before it stand); so does a VALID or leaving write mode. The Teensy watches READY between words as between frames.
 //
 // Read mode (DIR = 0, Teensy pins switched to inputs first): the FPGA drives D. Each CLK transition asks for the
 // next nibble of the oldest response; once it is on D (one lclk later) the FPGA copies the CLK level onto READY, so the Teensy
@@ -67,13 +74,20 @@ module teensy_link (
     reg         fin = 1'b0;
     reg         wrreq = 1'b0;
     reg  [75:0] wdata = 0;
+    reg         burst = 1'b0;            // words follow
+    reg  [15:0] bleft = 0, bi = 0;       // words still to come, index of this one
+    reg  [31:0] baddr = 0, bacc = 0;
+    reg  [7:0]  bhdr = 0;                // {cmd, be_n}
+    reg         binc = 1'b0;
+    reg  [3:0]  bn = 0, bsum = 0;        // nibble within the word, running sum
     wire [8:0]  wrusedw;
     wire        wrfull;
     always @(posedge lclk) begin
         wrreq <= 1'b0; fin <= 1'b0;
         if (wmode && edge_) begin
             if (vld) begin
-                if (idx != 0) n_bad <= n_bad + 1'b1;          // previous frame cut short
+                if (idx != 0 || burst) n_bad <= n_bad + 1'b1; // previous frame or burst cut short
+                burst <= 1'b0;
                 fr <= {nib, fr[87:4]}; idx <= 5'd1; lo <= nib; sum <= 0;
             end else if (idx != 0) begin
                 fr <= {nib, fr[87:4]};
@@ -82,15 +96,33 @@ module teensy_link (
                 end else lo <= nib;
                 if (idx == 5'd21) begin idx <= 0; fin <= 1'b1; end
                 else idx <= idx + 1'b1;
+            end else if (burst) begin
+                if (bn != 4'd8) begin
+                    bacc <= {nib, bacc[31:4]}; bsum <= bsum + nib; bn <= bn + 1'b1;
+                end else begin
+                    bn <= 0; bsum <= 0;
+                    if (nib == bsum + bi[3:0]) begin
+                        if (wrfull) ovf <= 1'b1;
+                        else begin wrreq <= 1'b1; wdata <= {4'h0, bhdr, baddr, bacc}; n_ok <= n_ok + 1'b1; end
+                        if (binc) baddr <= baddr + 32'd4;
+                        bi <= bi + 1'b1; bleft <= bleft - 1'b1;
+                        if (bleft == 16'd1) burst <= 1'b0;
+                    end else begin
+                        burst <= 1'b0; n_bad <= n_bad + 1'b1;
+                    end
+                end
             end
         end
         if (fin) begin
             if (fr[79:76] == 4'hA && fr[87:80] == sum) begin
                 if (wrfull) ovf <= 1'b1;
                 else begin wrreq <= 1'b1; wdata <= fr[75:0]; n_ok <= n_ok + 1'b1; end
+            end else if (fr[79:76] == 4'hB && fr[87:80] == sum && fr[15:0] != 16'd0) begin
+                burst <= 1'b1; bleft <= fr[15:0]; bi <= 0; bn <= 0; bsum <= 0;
+                baddr <= fr[63:32]; bhdr <= fr[71:64]; binc <= !fr[73];
             end else n_bad <= n_bad + 1'b1;
         end
-        if (!wmode && !s3[6]) idx <= 0;                        // leaving write mode abandons a partial frame
+        if (!wmode && !s3[6]) begin idx <= 0; burst <= 1'b0; end  // leaving write mode abandons a partial frame
     end
 
     dcfifo #(

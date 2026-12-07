@@ -6,8 +6,8 @@
   show.py --mode 115 photo.jpg --grab out.png
 
 Runs over the Teensy link (teensy.py). The card must be POSTed (post.py --teensy) since its last reset; the BIOS
-is run from the memory image post.py saved. Pixels go straight into BAR1 (the framebuffer) as 32-bit writes,
-streamed: about 440,000 a second, so 1024x768 at 32 bits per pixel takes under 2 s.
+is run from the memory image post.py saved. Pixels go straight into BAR1 (the framebuffer) as 32-bit writes in
+burst frames (FPGA build 7): one burst per run of contiguous rows. --single sends one frame per write instead.
 """
 import argparse
 import struct
@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--mode", type=lambda v: int(v, 16))
     ap.add_argument("--grab", metavar="PNG")
+    ap.add_argument("--single", action="store_true", help="one frame per write (FPGA builds before 7)")
     a = ap.parse_args()
     t = teensy.TeensyLink()
     try:
@@ -124,11 +125,20 @@ def main():
         rows = pack(canvas, mi)
         t0 = time.time()
         n = 0
-        for y, row in enumerate(rows):
-            base = mi["lfb"] + y * mi["pitch"]
-            for i, w in enumerate(row):
-                card.queue_write(agp.CMD["mem_write"], base + 4 * i, w, 0)
-            n += len(row)
+        if a.single:
+            for y, row in enumerate(rows):
+                base = mi["lfb"] + y * mi["pitch"]
+                for i, w in enumerate(row):
+                    card.queue_write(agp.CMD["mem_write"], base + 4 * i, w, 0)
+                n += len(row)
+        elif all(4 * len(r) == mi["pitch"] for r in rows):    # rows back to back: one burst for the lot
+            words = [w for r in rows for w in r]
+            card.burst32(mi["lfb"], words)
+            n = len(words)
+        else:
+            for y, row in enumerate(rows):
+                card.burst32(mi["lfb"] + y * mi["pitch"], row)
+                n += len(row)
         card.flush()
         dt = time.time() - t0
         print(f"{n} writes ({4 * n / 1e6:.1f} MB) in {dt:.1f} s: {n / dt:,.0f} writes/s, "

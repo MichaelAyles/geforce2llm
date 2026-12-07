@@ -18,4 +18,6 @@ set_global_assignment -name RESERVE_FLASH_NCE_AFTER_CONFIGURATION "USE AS REGULA
 set_global_assignment -name RESERVE_DCLK_AFTER_CONFIGURATION "USE AS REGULAR IO"
 source pins.qsf
 
-set_global_assignment -name LAST_QUARTUS_VERSION "21.1.1 Lite Edition"
+set_global_assignment -name LAST_QUARTUS_VERSION "21.1.1 Lite Edition"# Registers keep their declared initial values. With the default (on), synthesis may pick any power-up level,
+# and it tied teensy_link's sticky overflow flag to 1 ("stuck at VCC"): the flag read set from configuration.
+set_global_assignment -name ALLOW_POWER_UP_DONT_CARE OFF

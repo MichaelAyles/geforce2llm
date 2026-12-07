@@ -2,6 +2,8 @@
 #   make            compile -> output_files/top.sof
 #   make program    load the .sof into the FPGA over the USB-Blaster (SRAM only; the EPCS flash is untouched,
 #                   so a power cycle brings back whatever was there before)
+#   make flash      write the design into the Nano's EPCS64 configuration flash (through a serial flash loader
+#                   image, so the FPGA is reconfigured: the card is reset), so it starts up with it at power-on
 #   make jtag       list the JTAG chain
 IMAGE  ?= docker.io/raetro/quartus:21.1.1
 ENGINE ?= $(shell command -v docker || command -v podman)
@@ -20,10 +22,17 @@ output_files/top.sof: top.v pci_host.v jtag_link.v teensy_link.v top.qsf top.sdc
 program: output_files/top.sof
 	$(RUNUSB) quartus_pgm -m jtag -c 1 -o "p;output_files/top.sof@1"
 
+output_files/top.jic: output_files/top.sof
+	$(RUN) quartus_cpf -c -d EPCS64 -s EP4CE22 output_files/top.sof output_files/top.jic
+
+flash: output_files/top.jic
+	$(RUNUSB) quartus_pgm -m jtag -c 1 -o "ipv;output_files/top.jic"
+	$(RUNUSB) quartus_pgm -m jtag -c 1 -o "p;output_files/top.sof@1"
+
 jtag:
 	$(RUNUSB) jtagconfig
 
 clean:
 	rm -rf db incremental_db output_files *.qpf *.qws
 
-.PHONY: program jtag clean
+.PHONY: program flash jtag clean

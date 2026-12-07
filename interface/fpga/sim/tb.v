@@ -38,6 +38,19 @@ module tb;
         f[87:80] = s ^ (corrupt ? 8'h01 : 8'h00);
         for (i = 0; i < 22; i = i + 1) nib(f[4*i +: 4], i == 0);
     end endtask
+    // burst: header (marker B, wdata = n), then n words of 8 nibbles + check; bad_at = word whose check is wrong
+    task burstw(input [7:0] hdr, input [31:0] addr, input [15:0] n, input [3:0] flags, input integer bad_at);
+        reg [87:0] f; reg [7:0] s; reg [31:0] w; reg [3:0] c; integer i, k; begin
+        f = {8'd0, 4'hB, flags, hdr, addr, 16'd0, n}; s = 0;
+        for (i = 0; i < 10; i = i + 1) s = s + f[8*i +: 8];
+        f[87:80] = s;
+        for (i = 0; i < 22; i = i + 1) nib(f[4*i +: 4], i == 0);
+        for (k = 0; k < n; k = k + 1) begin
+            w = 32'hC0DE_0000 + k * 32'h0001_0003; c = k[3:0];
+            for (i = 0; i < 8; i = i + 1) begin nib(w[4*i +: 4], 0); c = c + w[4*i +: 4]; end
+            nib(c ^ (k == bad_at ? 4'h1 : 4'h0), 0);
+        end
+    end endtask
     task read_resp(output [47:0] r); integer i, k; begin
         r = 0;
         for (i = 0; i < 12; i = i + 1) begin
@@ -81,6 +94,26 @@ module tb;
         // no response pending: READY must not echo
         t_clk = ~t_clk; #300;
         if (ready === t_clk) begin $display("FAIL: READY echoed with nothing to send"); errs = errs + 1; end
+        // bursts: 20 words incrementing, then 5 at a fixed port, then one whose 3rd word is corrupt (2 stand)
+        t_dir = 1; #50; t_drive = 1; #50;
+        nrec = 0;
+        burstw({4'd7, 4'h0}, 32'hD000_0000, 20, 4'h0, -1);
+        burstw({4'd3, 4'hD}, 32'h0000_03C8, 5, 4'h2, -1);
+        burstw({4'd7, 4'h0}, 32'hD000_1000, 6, 4'h0, 2);
+        frame({4'd6, 4'h0, 32'hBBBB_0000, 32'h1}, 4'h1, 0);          // a normal frame after the broken burst
+        #800;
+        $display("after bursts: ok %0d bad %0d, records out %0d", n_ok, n_bad, nrec);
+        if (nrec != 28 || n_bad != 3) begin $display("FAIL burst counts"); errs = errs + 1; end
+        t_drive = 0; #20; t_dir = 0; #100;
+        for (i = 0; i < 28; i = i + 1) begin
+            read_resp(r);
+            if (i < 20) begin j = i; rec = {4'd7, 4'h0, 32'hD000_0000 + 32'd4 * j, 32'hC0DE_0000 + j * 32'h0001_0003}; end
+            else if (i < 25) begin j = i - 20; rec = {4'd3, 4'hD, 32'h0000_03C8, 32'hC0DE_0000 + j * 32'h0001_0003}; end
+            else if (i < 27) begin j = i - 25; rec = {4'd7, 4'h0, 32'hD000_1000 + 32'd4 * j, 32'hC0DE_0000 + j * 32'h0001_0003}; end
+            else rec = {4'd6, 4'h0, 32'hBBBB_0000, 32'h1};
+            if (r[39:0] !== {4'h5, 1'b0, rec[70:68], rec[63:32] ^ rec[31:0]}) begin
+                $display("FAIL burst response %0d: %h", i, r); errs = errs + 1; end
+        end
         if (errs) $display("TEST FAILED (%0d)", errs); else $display("TEST PASSED");
         $finish;
     end

@@ -6,6 +6,7 @@
   teensy.py ping             a no-op round trip through the FPGA's executor (returns its counters)
   teensy.py id               config read of the card's vendor/device ID through the link
   teensy.py bench [N]        N padding records (no bus cycles) then a ping: raw link throughput
+  teensy.py bburst [N]       N framebuffer writes (0xD0000000) in burst frames (FPGA build 7): write throughput
   teensy.py stats            the firmware's counters
   teensy.py wiretest         walk each J3 line, compare the Teensy and FPGA ends (FPGA build 6)
 
@@ -87,6 +88,12 @@ class TeensyLink:
         for i in range(0, len(frames), 4096):
             chunk = frames[i:i + 4096]
             self.s.write(b"F" + struct.pack("<H", len(chunk)) + b"".join(chunk))
+
+    def burst(self, addr, words):
+        """Memory writes of 32-bit words to addr, addr+4, ... as burst frames (FPGA build 7+: 9 nibbles a word)."""
+        for i in range(0, len(words), 16384):
+            chunk = words[i:i + 16384]
+            self.s.write(b"B" + struct.pack(f"<IH{len(chunk)}I", addr + 4 * i, len(chunk), *chunk))
 
     def read(self, n):
         """n responses -> [(rdata, status, seq)]; fewer if the FPGA stopped answering."""
@@ -171,6 +178,14 @@ class TeensyAgp:
         if len(self.queue) >= 4096:
             self.t.send(self.queue)
             self.queue = []
+
+    def burst32(self, addr, words):
+        """Consecutive 32-bit memory writes, posted, in order with everything queued before them."""
+        if self.queue:
+            self.t.send(self.queue)
+            self.queue = []
+        self.t.burst(addr, list(words))
+        self.streamed += len(words)
 
     def flush(self, wait=True):
         if wait:
@@ -340,6 +355,18 @@ def main():
             got = (ran - ran0 - 1) & 0xFFFF
             print(f"{n} records in {dt:.3f} s: {n / dt:,.0f} records/s, {n * 11 / dt / 1e6:.2f} MB/s of frames; "
                   f"executor counted {got} (mod 65536: expected {n & 0xFFFF}); {t.stats()}")
+        elif cmd == "bburst":
+            n = int(sys.argv[2]) if len(sys.argv) > 2 else 100000
+            a = TeensyAgp(t)
+            ran0, _ = a.ping()
+            t0 = time.perf_counter()
+            for i in range(0, n, 16384):                 # writes to RAMIN-free scratch: the framebuffer's start
+                a.burst32(0xD0000000, [0x00FF00FF] * min(16384, n - i))
+            ran, err = a.ping()
+            dt = time.perf_counter() - t0
+            got = (ran - ran0 - 1) & 0xFFFF
+            print(f"{n} burst words in {dt:.3f} s: {n / dt:,.0f} words/s; executor counted {got} "
+                  f"(mod 65536: expected {n & 0xFFFF}), {err} failed; {t.stats()}")
         else:
             sys.exit(__doc__)
     finally:
