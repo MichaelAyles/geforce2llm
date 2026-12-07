@@ -77,6 +77,15 @@ class Card:
         self.log(f"OUT{size} {port:04X} : {v:0{2 * size}X}")
         self.tick()
 
+    def io_poll(self, port, imm, stop_nonzero):
+        """A whole poll loop in one call, run next to the card (Teensy): returns the first value that ends it."""
+        v, tries = self.a.io_poll(port, imm, stop_nonzero)
+        self.n_io += tries
+        self.polls = getattr(self, "polls", 0) + 1
+        self.log(f"POLL {port:04X} & {imm:02X} {'!=' if stop_nonzero else '=='} 0: {tries} reads, = {v:02X}")
+        self.tick()
+        return v
+
     def mem_read(self, addr, size):
         v = 0
         for i, (al, lane, n) in enumerate(split(addr, size)):
@@ -154,6 +163,15 @@ class Machine:
 
     def is_stub(self, seg, off):
         return seg == STUB_SEG and STUB_OFF <= off < STUB_OFF + 1024
+
+    def poll_loop(self, uc):
+        """Is the IN being executed the head of a tight poll loop, `in al,dx; test al,imm; je/jne <the in>`?
+        Returns (imm, stop_when_nonzero), or None. The VBIOS waits for retrace / display enable this way."""
+        lin = uc.reg_read(UC_X86_REG_CS) * 16 + (uc.reg_read(UC_X86_REG_EIP) & 0xFFFF)
+        code = bytes(uc.mem_read(lin, 5))
+        if code[0] == 0xEC and code[1] == 0xA8 and code[3] in (0x74, 0x75) and code[4] == 0xFB:   # rel8 -5: back to the in
+            return code[2], code[3] == 0x74             # je loops while zero, so it stops on non-zero
+        return None
 
     def on_int(self, uc, n, ud):
         ip = uc.reg_read(UC_X86_REG_EIP) & 0xFFFF
@@ -270,6 +288,10 @@ class Machine:
 
     def on_in(self, uc, port, size, ud):
         if 0x3B0 <= port <= 0x3DF:
+            if size == 1 and hasattr(self.a, "io_poll"):
+                poll = self.poll_loop(uc)
+                if poll:
+                    return self.card.io_poll(port, *poll)
             return self.card.io_in(port, size)
         if 0xCFC <= port <= 0xCFF:
             if self.cf8 & 0x80000000 and (self.cf8 >> 16) & 0xFF == BUS and (self.cf8 >> 8) & 0xFF == DEVFN:

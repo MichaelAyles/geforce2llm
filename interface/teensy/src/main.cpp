@@ -16,6 +16,8 @@
 //   'F' u16 n, n x 11 bytes                          frames to the FPGA (no reply; errors are counted, see 'S')
 //   'R' u16 n           -> 'R' u16 got, got x 6 bytes   read n responses (stops early on a 50 ms timeout)
 //   'P' u8 levels, u8 mask -> 'P' u8 pins        wiring test (host/teensy.py wiretest)
+//   'Q' u8 mode, u32 mask, u32 want, u32 max, 11-byte frame -> 'Q' u32 tries, u8 done, 6-byte response
+//                       poll a read on the Teensy until (data & mask) == want (mode 0) / != want (mode 1)
 //   'S'                 -> 'S' u32 frames, u32 ready timeouts, u32 response timeouts, u8 enabled, u8 READY, u16 delay
 #include <Arduino.h>
 
@@ -174,6 +176,33 @@ void loop() {
         enabled = false;                                         // 'F'/'R' need a proper 'E' 1 first
         delayMicroseconds(5);
         Serial.write('P'); Serial.write((uint8_t)((GPIO6_PSR >> 16) & 0xFF));
+        break;
+    }
+    case 'Q': {
+        // poll: u8 mode, u32 mask, u32 want, u32 max tries, then one 11-byte frame (a read with the respond flag).
+        // Runs the frame again and again until (rdata & mask) == want (mode 0) or != want (mode 1), max tries are
+        // used, or 2 s pass. -> 'Q' u32 tries, u8 done, 6-byte last response. Each try is one response consumed.
+        uint8_t h[13], f[11], r[6] = {0};
+        Serial.readBytes((char *)h, 13); Serial.readBytes((char *)f, 11);
+        uint8_t mode = h[0];
+        uint32_t mask, want, maxn, n = 0;
+        memcpy(&mask, h + 1, 4); memcpy(&want, h + 5, 4); memcpy(&maxn, h + 9, 4);
+        bool done = false;
+        uint32_t t0 = millis();
+        if (enabled) {
+            while (n < maxn && millis() - t0 < 2000) {
+                if (!ready()) { if (!wait_ready_write()) break; }
+                send_frame(f);
+                read_mode(true);
+                bool ok = read_response(r);
+                read_mode(false);
+                if (!ok) break;
+                n++;
+                uint32_t v = r[0] | (r[1] << 8) | (r[2] << 16) | ((uint32_t)r[3] << 24);
+                if (((v & mask) == want) != (mode == 1)) { done = true; break; }
+            }
+        }
+        Serial.write('Q'); put32(n); Serial.write(done ? 1 : 0); Serial.write(r, 6);
         break;
     }
     case 'D':

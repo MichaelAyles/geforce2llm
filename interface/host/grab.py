@@ -4,7 +4,7 @@
   grab.py [out.png] [--device /dev/videoN] [--size 1920x1080]
 
 The card's VGA output reaches the capture card's HDMI input through a VGA-to-HDMI converter. A black frame
-means no signal (the card is not POSTed, or its DAC is off).
+means no signal, or a grab taken before the capture card re-locked (see --warmup).
 """
 import argparse
 import glob
@@ -28,14 +28,17 @@ def main():
     ap.add_argument("out", nargs="?", default="frame.png")
     ap.add_argument("--device")
     ap.add_argument("--size", default="1920x1080")
+    ap.add_argument("--warmup", type=float, default=5.0,
+                    help="seconds to let the capture card re-handshake on HDMI after the stream opens (it needs ~3 s)")
     a = ap.parse_args()
     dev = a.device or find_device()
     if not dev:
         sys.exit("capture card not found (looking for a V4L2 device named 'USB3 Video')")
-    # skip the first few frames: the MS2130 hands back stale buffers right after opening
+    # opening the stream makes the MS2130 restart its HDMI link (hot-plug), so the source has to re-handshake:
+    # frames are black for ~3 s (measured 2026-12-07). Take the first frame after the warm-up.
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "v4l2", "-input_format", "yuyv422",
-                    "-video_size", a.size, "-i", dev, "-vf", "select=gte(n\\,5)", "-frames:v", "1", "-y", a.out],
-                   check=True, timeout=30)
+                    "-video_size", a.size, "-i", dev, "-vf", f"setpts=PTS-STARTPTS,select=gte(t\\,{a.warmup})",
+                    "-frames:v", "1", "-y", a.out], check=True, timeout=30 + a.warmup)
     print(f"{dev} -> {a.out}")
 
 

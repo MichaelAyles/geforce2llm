@@ -113,6 +113,15 @@ class TeensyLink:
         self.s.write(b"P" + bytes([levels, mask]))
         return self._rx(2)[1]
 
+    def poll(self, mode, mask, want, maxn, fr):
+        """Run a read frame on the Teensy until (rdata & mask) == want (mode 0) or != want (mode 1).
+        -> (tries, done, (rdata, status, seq) of the last response)"""
+        self.s.write(b"Q" + struct.pack("<BIII", mode, mask, want, maxn) + fr)
+        r = self._rx(1 + 4 + 1 + 6)
+        tries, done = struct.unpack("<I", r[1:5])[0], r[5]
+        v = int.from_bytes(r[6:12], "little")
+        return tries, done, (v & 0xFFFFFFFF, (v >> 32) & 7, v >> 40)
+
     def stats(self):
         self.s.write(b"S")
         r = self._rx(1 + 12 + 4)
@@ -189,6 +198,25 @@ class TeensyAgp:
         if check and status not in (0, 1):
             raise agp.BusError(f"cmd {cmd:X} at {addr:08X}: {agp.STATUS.get(status, status)}")
         return r
+
+    def io_poll(self, port, imm, stop_nonzero, maxn=2_000_000):
+        """Read an 8-bit port until (value & imm) != 0 (stop_nonzero) or == 0, looping on the Teensy.
+        Returns (value, reads)."""
+        if self.queue:
+            self.t.send(self.queue)
+            self.queue = []
+        lane = port & 3
+        fr = frame(agp.CMD["io_read"], port, 0, 0xF & ~(1 << lane), FLAG_RESPOND)
+        tries, done, (rdata, status, seq) = self.t.poll(1 if stop_nonzero else 0, imm << (8 * lane), 0, maxn, fr)
+        if tries == 0:
+            raise agp.BusError("Teensy poll: no response from the FPGA")
+        if self.seq is not None and seq != (self.seq + tries - 1) & 0xFF:
+            raise agp.BusError(f"Teensy poll: response {seq} after {tries} tries, expected {(self.seq + tries - 1) & 0xFF}")
+        self.seq = (seq + 1) & 0xFF
+        self.count += tries
+        if not done:
+            print(f"  poll of port {port:03X} gave up after {tries} reads (value {(rdata >> 8 * lane) & 0xFF:02X})")
+        return (rdata >> (8 * lane)) & 0xFF, tries
 
     # the same helpers as agp.Agp
     def cfg_read(self, reg, func=0):
