@@ -429,6 +429,12 @@ unsigned char *DG_ZoneBase(int *size)
 void DG_Exit(int code)
 {
     Serial.printf("@DOOM EXIT %d\n", code);
+    if (code == 0) {                    // "Quit Game": there is no DOS to go back to, so start Doom again
+        Serial.println("@DOOM restarting");
+        Serial.flush();
+        delay(500);
+        SCB_AIRCR = 0x05FA0004;         // system reset
+    }
     j3_release();
     while (1) {                         // the WAD upload and reboot commands still work
         blink(code ? 200 : 1000);
