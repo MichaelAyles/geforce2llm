@@ -27,6 +27,7 @@ typedef struct {
     uint32_t dwords;            // pushbuffer dwords of the last frame
     uint32_t ovl_dwords;        // overlay texture dwords of the last frame (changed pixels of the 320x200 screen)
     uint32_t polys, quads, subsectors, sprites, state;   // last frame
+    uint32_t clips;             // last frame: polygons restored over sprites from the sprite-less view
     uint32_t wait_us;           // last frame: time waiting for the card to finish
     uint32_t emit_us;           // last frame: time spent in gpu_view_end + gpu_frame (geometry, emission, link)
     uint32_t resets;            // the card stuck and was brought up again

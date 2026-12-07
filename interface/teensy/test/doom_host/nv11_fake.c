@@ -6,6 +6,9 @@
 // emits (texture, texture alpha from blue, constant colour), alpha test, QUADS and POLYGON with perspective-correct
 // texture coordinates (positions X, Y, 0, W: pixel = X/W, Y/W). Anything else is ignored. Measured behaviour it
 // copies: doom_probe.py (B8 stores the blue byte; INDEX8 -> palette -> B8; POS_4F perspective; RT_HORIZ scissor).
+// The texture cache: the card can serve texels cached before the texture's bytes were rewritten, until TEX_OFFSET is
+// sent again (gpu/exec nv11card.py barrier, measured). The fake has no cache, but counts reads of a texture written
+// (by a draw or through BAR1) since its last bind as stale_reads, which the renderer must keep at 0.
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +28,7 @@ static uint32_t saved_regs[64];
 static uint32_t rt_fmt, rt_pitch, rt_off;
 static int sc_x, sc_y, sc_w = 4096, sc_h = 4096;
 static uint32_t tex_off, tex_fmt, tex_npitch, tex_nsize, tex_pal;
+static int tex_dirty;                   // the bound texture's bytes changed since TEX_OFFSET
 static uint32_t rc_in[6];
 static int atest_on;
 static uint32_t atest_func, atest_ref;
@@ -71,8 +75,23 @@ static inline int wrapc(int v, int n, int mode)
 }
 
 // texel at (s, t) -> A8R8G8B8
+static uint32_t tex_bytes(void)
+{
+    if ((tex_fmt & 0xF80) == 0x980)
+        return (tex_npitch >> 16) * (tex_nsize & 0xFFFF);
+    return 1u << (((tex_fmt >> 16) & 15) + ((tex_fmt >> 20) & 15));
+}
+
+static inline void touched(uint32_t a)
+{
+    if (a - tex_off < tex_bytes())
+        tex_dirty = 1;
+}
+
 static uint32_t fetch(float s, float t)
 {
+    if (tex_dirty)
+        nvf_stats.stale_reads++;
     uint32_t code = tex_fmt & 0xF80, lw = (tex_fmt >> 16) & 15, lh = (tex_fmt >> 20) & 15;
     int ws = (tex_fmt >> 24) & 15, wt = (tex_fmt >> 28) & 15;
     if (code == 0x980) {                       // I8_RECT: texel coordinates, linear, pitch from NPOT_PITCH
@@ -123,10 +142,12 @@ static void shade(int x, int y, float s, float t)
     }
     uint32_t fmt = rt_fmt & 0xFF, pitch = rt_pitch & 0xFFFF;
     nvf_stats.pixels++;
+    uint32_t a = (rt_off + y * pitch + (fmt == 0x9 ? x : 4 * x)) % VRAM_SIZE;
+    touched(a);
     if (fmt == 0x9)
-        nvf_vram[(rt_off + y * pitch + x) % VRAM_SIZE] = (uint8_t)c;
+        nvf_vram[a] = (uint8_t)c;
     else
-        memcpy(nvf_vram + (rt_off + y * pitch + 4 * x) % VRAM_SIZE, &c, 4);
+        memcpy(nvf_vram + a, &c, 4);
 }
 
 static void tri(const fv_t *a, const fv_t *b, const fv_t *c)
@@ -197,7 +218,7 @@ static void method(int subc, uint32_t m, uint32_t d)
     case 0x208: rt_fmt = d; break;
     case 0x20C: rt_pitch = d; break;
     case 0x210: rt_off = d; break;
-    case 0x218: tex_off = d; nvf_stats.binds++; break;
+    case 0x218: tex_off = d; tex_dirty = 0; nvf_stats.binds++; break;
     case 0x220: tex_fmt = d; break;
     case 0x230: tex_npitch = d; break;
     case 0x240: tex_nsize = d; break;
@@ -267,6 +288,7 @@ int nvf_write(uint32_t addr, uint32_t v)
     init_once();
     if (addr >= 0xD0000000u && addr < 0xD0000000u + VRAM_SIZE) {
         memcpy(nvf_vram + (addr - 0xD0000000u), &v, 4);
+        touched(addr - 0xD0000000u);
         nvf_stats.vram_writes++;
         return 1;
     }

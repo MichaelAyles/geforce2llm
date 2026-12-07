@@ -37,8 +37,7 @@ GeForce renderer hooks (DOOM_GPU builds only, env doomgpu; see ../gpu_render.c),
   r_bsp.c         R_Subsector: records the subsector (gpu_visit_subsector), collects sprites and walks the segs for
                   their solid-seg clipping, no R_FindPlane; R_RenderBSPNode tests the box of a child's floor area
                   (gpu_node_bbox) instead of its segs' box
-  r_segs.c        R_StoreWallRange: marks the line for the automap and returns
-  r_defs.h,       vissprite_t.gpu_ss: the thing's subsector (sprite ordering)
-  r_things.c
+  r_segs.c        R_StoreWallRange: marks the line for the automap, keeps the drawseg's visible column range and
+                  seg (no scales, clip arrays or drawing) for sprite clipping, and returns
   r_data.c        R_GpuTextureInfo / R_GpuTexturePatch: a wall texture's patches (texture_t is private there)
   p_setup.c       P_SetupLevel calls gpu_level_setup after P_GroupLines

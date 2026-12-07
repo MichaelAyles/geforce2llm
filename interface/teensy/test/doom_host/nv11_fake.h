@@ -5,6 +5,7 @@
 typedef struct {
     uint64_t dwords, methods, prims, triangles, pixels, binds, vram_writes, reg_writes, reg_reads;
     uint64_t errors, bad_format, stray_vertices, nested_begin;
+    uint64_t stale_reads;      // texels read from a texture the engine or the host wrote after it was bound
 } nvf_stats_t;
 extern nvf_stats_t nvf_stats;
 extern uint8_t *nvf_vram;

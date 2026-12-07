@@ -399,7 +399,15 @@ R_StoreWallRange
 
 #ifdef DOOM_GPU
     if (dg_gpu_active)
-	return;                 // geforce2llm: the GeForce draws walls from the subsector's segs (gpu_render.c)
+    {
+	// geforce2llm: the GeForce draws walls from the subsector's segs (gpu_render.c); the visible column range
+	// is kept, as Doom's drawseg, for clipping sprites (gpu_render.c sprite_occluders)
+	ds_p->x1 = start;
+	ds_p->x2 = stop;
+	ds_p->curline = curline;
+	ds_p++;
+	return;
+    }
 #endif
     
     // calculate rw_distance for scale calculation

@@ -25,16 +25,17 @@
 // Order. Painter's algorithm, back to front, over the subsectors Doom's walk visited: a BSP gives an exact
 // back-to-front order of its convex leaves. Per subsector: floor and ceiling polygons (carved from the BSP: the
 // root's bounding box clipped by every partition on the leaf's path and by the subsector's segs), then its walls
-// (upper, lower, middle, masked middle), then the sprites standing in it, far to near. Sprites in subsectors that
-// were not visited are slotted in by their leaf's BSP order key. No depth buffer.
+// (upper, lower, middle, masked middle). Then the sprites, as Doom draws them: after the world, far to near, clipped
+// by the silhouettes of the walls in front of them (see "sprites" below: the hidden parts are covered again from a
+// copy of the view taken before the sprites). No depth buffer.
 //
 // Resolution. The view is drawn at the full 640x480 (Doom's 320x200 frame scaled 2 x 2.4 to 4:3), and Doom's
 // projection is reproduced: 90 degree horizontal FOV, vertical scale 1.2 x horizontal.
 //
-// Known differences from the software renderer: sky columns follow Doom's atan mapping piecewise (8 strips);
-// sprites are not clipped by Doom's drawseg silhouettes but by the painter's order (a sprite reaching across into a
-// nearer leaf can be covered by that leaf's floor); the fuzz effect (spectres, invisibility) is a speckle of black
-// texels; texture heights that are not a power of two tile at the next power of two.
+// Known differences from the software renderer: sky columns follow Doom's atan mapping piecewise (8 strips); the
+// fuzz effect (spectres, invisibility) is a speckle of black texels; texture heights that are not a power of two
+// tile at the next power of two.
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -107,6 +108,7 @@ gpu_stats_t gpu_stats;
 #define STRIP       0x110000u           // status text, 640x32 I8_RECT
 #define STRIP_H     32
 #define PALS        0x120000u           // 35 palettes x 256 x A8R8G8B8
+#define WORLD       0x180000u           // 640x480 B8: a copy of the view before the sprites (sprite clipping)
 #define NPALS       35
 #define PAL_FUZZ    34
 #define RING        NV11_INIT_PUSH_VRAM
@@ -1189,31 +1191,61 @@ WARM static void sky_above(const wp_t *a, const wp_t *b, float z)
     emit_sky(v, n);
 }
 
-WARM static void draw_seg(const seg_t *sg)
+// a seg's ends in view space (clipped to the near plane), with their texture columns; 0 if it faces away or is
+// behind the viewer
+WARM static int seg_ends(const seg_t *sg, wp_t *a, wp_t *b)
 {
     float x1 = fx2f(sg->v1->x), y1 = fx2f(sg->v1->y), x2 = fx2f(sg->v2->x), y2 = fx2f(sg->v2->y);
     // the front (right) side faces us?
     if ((v_x - x1) * (y2 - y1) - (v_y - y1) * (x2 - x1) <= 0)
-        return;
-    const side_t *side = sg->sidedef;
-    const line_t *line = sg->linedef;
-    const sector_t *front = sg->frontsector, *backs = sg->backsector;
-    float u0 = fx2f(sg->offset + side->textureoffset);
+        return 0;
+    float u0 = fx2f(sg->offset + sg->sidedef->textureoffset);
     float len = sqrtf((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
-    wp_t a = {(x1 - v_x) * v_cos + (y1 - v_y) * v_sin, (x1 - v_x) * v_sin - (y1 - v_y) * v_cos, u0};
-    wp_t b = {(x2 - v_x) * v_cos + (y2 - v_y) * v_sin, (x2 - v_x) * v_sin - (y2 - v_y) * v_cos, u0 + len};
-    if (a.d < NEAR && b.d < NEAR)
-        return;
-    if (a.d < NEAR || b.d < NEAR) {             // clip the segment to the near plane
-        float t = (NEAR - a.d) / (b.d - a.d);
-        wp_t c = {NEAR, a.l + t * (b.l - a.l), a.u + t * (b.u - a.u)};
-        if (a.d < NEAR) a = c; else b = c;
+    *a = (wp_t){(x1 - v_x) * v_cos + (y1 - v_y) * v_sin, (x1 - v_x) * v_sin - (y1 - v_y) * v_cos, u0};
+    *b = (wp_t){(x2 - v_x) * v_cos + (y2 - v_y) * v_sin, (x2 - v_x) * v_sin - (y2 - v_y) * v_cos, u0 + len};
+    if (a->d < NEAR && b->d < NEAR)
+        return 0;
+    if (a->d < NEAR || b->d < NEAR) {           // clip the segment to the near plane
+        float t = (NEAR - a->d) / (b->d - a->d);
+        wp_t c = {NEAR, a->l + t * (b->l - a->l), a->u + t * (b->u - a->u)};
+        if (a->d < NEAR) *a = c; else *b = c;
     }
-    int lightnum = (front->lightlevel >> LIGHTSEGSHIFT) + extralight;
+    return 1;
+}
+
+WARM static int seg_lightnum(const seg_t *sg)
+{
+    int lightnum = (sg->frontsector->lightlevel >> LIGHTSEGSHIFT) + extralight;
     if (sg->v1->y == sg->v2->y)
         lightnum--;
     else if (sg->v1->x == sg->v2->x)
         lightnum++;
+    return lightnum;
+}
+
+// the masked middle texture of a two-sided line: once, in the opening
+WARM static void draw_masked(const seg_t *sg, const wp_t *a, const wp_t *b)
+{
+    const side_t *side = sg->sidedef;
+    const sector_t *front = sg->frontsector, *backs = sg->backsector;
+    int tex = texturetranslation[side->midtexture];
+    float high = fx2f(backs->ceilingheight), low = fx2f(backs->floorheight);
+    float ob = GMAX(fx2f(front->floorheight), low), ot = GMIN(fx2f(front->ceilingheight), high);
+    float T = (sg->linedef->flags & ML_DONTPEGBOTTOM) ? ob + fx2f(textureheight[tex]) : ot;
+    T += fx2f(side->rowoffset);
+    float zt = T < ot ? T : ot, zb = T - gt_wall[tex].h > ob ? T - gt_wall[tex].h : ob;
+    wall_piece(a, b, tex, zb, zt, T, seg_lightnum(sg), 1);
+}
+
+WARM static void draw_seg(const seg_t *sg)
+{
+    wp_t a, b;
+    if (!seg_ends(sg, &a, &b))
+        return;
+    const side_t *side = sg->sidedef;
+    const line_t *line = sg->linedef;
+    const sector_t *front = sg->frontsector, *backs = sg->backsector;
+    int lightnum = seg_lightnum(sg);
     float top = fx2f(front->ceilingheight), bottom = fx2f(front->floorheight), row = fx2f(side->rowoffset);
     if (!backs) {
         int tex = texturetranslation[side->midtexture];
@@ -1239,42 +1271,168 @@ WARM static void draw_seg(const seg_t *sg)
         wall_piece(&a, &b, texturetranslation[side->bottomtexture], bottom, low < top ? low : top, T + row,
                    lightnum, 0);
     }
-    if (side->midtexture) {                      // masked middle texture: once, in the opening
-        int tex = texturetranslation[side->midtexture];
-        float ob = GMAX(fx2f(front->floorheight), low), ot = GMIN(fx2f(front->ceilingheight), high);
-        float T = (line->flags & ML_DONTPEGBOTTOM) ? ob + fx2f(textureheight[tex]) : ot;
-        T += row;
-        float zt = T < ot ? T : ot, zb = T - gt_wall[tex].h > ob ? T - gt_wall[tex].h : ob;
-        wall_piece(&a, &b, tex, zb, zt, T, lightnum, 1);
-    }
+    if (side->midtexture)
+        draw_masked(sg, &a, &b);
 }
 
 // ---- sprites
+//
+// Doom draws sprites after the whole world, far to near, each clipped column by column by the silhouettes of the
+// drawsegs (visible wall ranges) in front of it (R_DrawSprite). Here: the world is drawn first, then the part of the
+// back buffer the clipped sprites cover is copied to WORLD (a render-to-texture copy on the card), and each sprite
+// is drawn whole and then covered again, where Doom's silhouettes would have clipped it, by screen-space polygons
+// textured 1:1 from WORLD. The silhouettes are Doom's: solid walls and closed doors hide whole columns, steps and
+// ceiling drops hide what is below / above the line of the opening, with Doom's tests for which drawsegs are in
+// front of a sprite (scale, then R_PointOnSegSide) and when a silhouette applies (bsilheight / tsilheight). Masked
+// middle textures in front of a sprite are drawn over it again, inside its rectangle. No depth buffer.
 
-typedef struct { const vissprite_t *vis; uint64_t key; float d; } spr_t;
+typedef struct { const vissprite_t *vis; float d; float x0, y0, x1, y1; } spr_t;   // rect: pixels, in the view
 static spr_t sprs[MAXVISSPRITES];
 static int nsprs;
 
-WARM static void draw_sprite_quad(const vtx_t *q, const gtex_t *g, int level)
+static inline float fminv(float a, float b) { return a < b ? a : b; }
+static inline float fmaxv(float a, float b) { return a > b ? a : b; }
+
+// a screen-space polygon (d = X, l = Y) textured 1:1 from the bound RECT surface
+WARM static void emit_screen(const vtx_t *v, int n)
 {
-    vtx_t v[MAXV], tmp[MAXV];
-    memcpy(v, q, sizeof(vtx_t) * 4);
-    int n = frustum(v, 4, tmp);
     if (n < 3)
         return;
-    bind_gtex(g, WRAP_CLAMP);
-    set_atest(1);
-    set_pal(level);
-    emit(v, n, 1.0f / (1 << g->lw), 1.0f / (1 << g->lh));
-    gpu_stats.sprites++;
+    if (n == 4) {
+        if (prim_open != PRIM_QUADS) {
+            prim_close();
+            m1(M_BEGIN_END, PRIM_QUADS);
+            prim_open = PRIM_QUADS;
+        }
+        gpu_stats.quads++;
+    } else {
+        prim_close();
+        m1(M_BEGIN_END, PRIM_POLYGON);
+        gpu_stats.polys++;
+    }
+    for (int i = 0; i < n; i++)
+        vtx(v[i].d, v[i].l, v[i].d, v[i].l, 1);
+    if (n != 4)
+        m1(M_BEGIN_END, 0);
+}
+
+static inline float scr_x(const wp_t *p) { return s_cx + p->l * s_fx / p->d; }
+
+// what of a drawseg hides a sprite: 0 nothing, else the polygons of the hidden part (clipped to the sprite's
+// rectangle) in out[], counts in nv[] (up to 2), and *masked = 1 if its masked middle texture is in front
+#define CLIPV 8                         // a rectangle cut by one line: 5 corners at most
+WARM static int sprite_clip_seg(const spr_t *sp, const drawseg_t *ds, vtx_t out[2][CLIPV], int nv[2], int *masked)
+{
+    const vissprite_t *vis = sp->vis;
+    *masked = 0;
+    const seg_t *sg = ds->curline;
+    const sector_t *front = sg->frontsector, *backs = sg->backsector;
+    int has_masked = backs && sg->sidedef->midtexture;
+    // Doom's silhouette (R_StoreWallRange)
+    int sil = 0, bfull = 0, tfull = 0;
+    fixed_t bsil = INT_MAX, tsil = INT_MIN;
+    if (!backs) {
+        sil = 3;
+        bfull = tfull = 1;
+    } else {
+        if (front->floorheight > backs->floorheight) {
+            sil = 1;
+            bsil = front->floorheight;
+        } else if (backs->floorheight > viewz) {
+            sil = 1;
+            bsil = INT_MAX;
+        }
+        if (front->ceilingheight < backs->ceilingheight) {
+            sil |= 2;
+            tsil = front->ceilingheight;
+        } else if (backs->ceilingheight < viewz) {
+            sil |= 2;
+            tsil = INT_MIN;
+        }
+        if (backs->ceilingheight <= front->floorheight) {
+            bfull = 1;
+            bsil = INT_MAX;
+            sil |= 1;
+        }
+        if (backs->floorheight >= front->ceilingheight) {
+            tfull = 1;
+            tsil = INT_MIN;
+            sil |= 2;
+        }
+    }
+    if (!sil && !has_masked)
+        return 0;
+    if (ds->x1 > vis->x2 || ds->x2 < vis->x1)
+        return 0;
+    wp_t a, b;
+    if (!seg_ends(sg, &a, &b))
+        return 0;
+    // in front of the sprite? Doom compares the seg's scale at the ends of its visible range with the sprite's,
+    // then asks which side of the seg the sprite is on. Scale is 1/depth, affine in screen x along the seg.
+    float xa = scr_x(&a), xb = scr_x(&b), ia = 1 / a.d, ib = 1 / b.d;
+    float c1 = 2.0f * (viewwindowx + ds->x1) + 1, c2 = 2.0f * (viewwindowx + ds->x2) + 1;
+    float i1 = ia, i2 = ib;
+    if (fabsf(xb - xa) > 1e-3f) {
+        i1 = ia + (c1 - xa) / (xb - xa) * (ib - ia);
+        i2 = ia + (c2 - xa) / (xb - xa) * (ib - ia);
+    }
+    float hi = fmaxv(i1, i2), lo = fminv(i1, i2), isp = 1 / sp->d;
+    if (hi < isp || (lo < isp && !R_PointOnSegSide(vis->gx, vis->gy, (seg_t *)sg)))
+        return 0;                               // behind the sprite
+    *masked = has_masked;
+    if (vis->gz >= bsil)
+        sil &= ~1;
+    if (vis->gzt <= tsil)
+        sil &= ~2;
+    if (!sil)
+        return *masked;
+    // the seg's columns (its whole projection: where it is hidden, WORLD has what hides it) within the rectangle
+    vtx_t r[CLIPV], tmp[CLIPV];
+    float X0 = fmaxv(sp->x0, fminv(xa, xb)), X1 = fminv(sp->x1, fmaxv(xa, xb));
+    if (X1 <= X0)
+        return *masked;
+    r[0] = (vtx_t){X0, sp->y0, 0, 0, 0};
+    r[1] = (vtx_t){X1, sp->y0, 0, 0, 0};
+    r[2] = (vtx_t){X1, sp->y1, 0, 0, 0};
+    r[3] = (vtx_t){X0, sp->y1, 0, 0, 0};
+    nv[0] = nv[1] = 0;
+    if (((sil & 1) && bfull) || ((sil & 2) && tfull)) {
+        memcpy(out[0], r, sizeof(vtx_t) * 4);
+        nv[0] = 4;
+        return 1;
+    }
+    // the line of the opening at height z: Y = s_cy - (z - v_z) * s_fy / d, d along the seg
+    float top = fx2f(front->ceilingheight), high = fx2f(backs->ceilingheight);
+    if (front->ceilingpic == skyflatnum && backs->ceilingpic == skyflatnum)
+        top = high;
+    float zl[2] = {fmaxv(fx2f(front->floorheight), fx2f(backs->floorheight)), fminv(top, high)};
+    for (int k = 0; k < 2; k++) {
+        if (!(sil & (1 << k)))
+            continue;
+        float h = zl[k] - v_z;
+        float ya = s_cy - h * s_fy * ia, yb = s_cy - h * s_fy * ib;
+        // keep the side below the line (k = 0) or above it (k = 1): sign * ((xb - xa) (Y - ya) - (yb - ya) (X - xa)) >= 0
+        float sgn = (xb >= xa ? 1.0f : -1.0f) * (k ? -1.0f : 1.0f);
+        float A = -sgn * (yb - ya), B = sgn * (xb - xa), E = -A * xa - B * ya;
+        if (fabsf(xb - xa) < 1e-3f) {           // seen edge-on: a horizontal line at the nearer end
+            float y = ia > ib ? ya : yb;
+            A = 0;
+            B = k ? -1.0f : 1.0f;
+            E = -B * y;
+        }
+        int n = clip(r, 4, tmp, A, B, 0, E);
+        if (n >= 3) {
+            memcpy(out[k], tmp, sizeof(vtx_t) * n);
+            nv[k] = n;
+        }
+    }
+    return 1;
 }
 
 WARM static void draw_sprite(const spr_t *sp)
 {
     const vissprite_t *vis = sp->vis;
     const gtex_t *g = &gt_sprite[vis->patch];
-    if (!g->off || (gpu_debug & 4))
-        return;
     float gx = fx2f(vis->gx) - v_x, gy = fx2f(vis->gy) - v_y;
     float d = sp->d, l = gx * v_sin - gy * v_cos;
     float left = l - fx2f(spriteoffset[vis->patch]), right = left + fx2f(spritewidth[vis->patch]);
@@ -1285,32 +1443,135 @@ WARM static void draw_sprite(const spr_t *sp)
         s1 = 0;
     }
     int level = vis->colormap ? lt_level(vis->colormap) : PAL_FUZZ;
+    vtx_t v[MAXV], tmp[MAXV];
     vtx_t q[4] = {{d, left, bot, s0, g->h}, {d, right, bot, s1, g->h}, {d, right, top, s1, 0}, {d, left, top, s0, 0}};
-    draw_sprite_quad(q, g, level);
+    memcpy(v, q, sizeof q);
+    int n = frustum(v, 4, tmp);
+    if (n < 3)
+        return;
+    bind_gtex(g, WRAP_CLAMP);
+    set_atest(1);
+    set_pal(level);
+    emit(v, n, 1.0f / (1 << g->lw), 1.0f / (1 << g->lh));
+    gpu_stats.sprites++;
 }
 
-// a leaf's place in the front-to-back BSP order from this viewpoint: its path from the root, 0 = the viewer's side
-WARM static uint64_t ss_key(int ss)
+// the sprite's rectangle on screen (pixels, within the view); 0 if it is not on screen
+WARM static int sprite_rect(spr_t *sp)
 {
-    uint8_t bits[64];
-    int depth = 0;
-    for (int p = ss_parent ? ss_parent[ss] : -1; p >= 0; p = node_parent[p >> 1]) {
-        int side = R_PointOnSide(viewx, viewy, &nodes[p >> 1]);
-        if (depth < 64)
-            bits[depth++] = (uint8_t)((p & 1) != side);
+    const vissprite_t *vis = sp->vis;
+    const gtex_t *g = &gt_sprite[vis->patch];
+    if (!g->off)
+        return 0;
+    float gx = fx2f(vis->gx) - v_x, gy = fx2f(vis->gy) - v_y;
+    float l = gx * v_sin - gy * v_cos, k = s_fx / sp->d;
+    float left = l - fx2f(spriteoffset[vis->patch]), right = left + fx2f(spritewidth[vis->patch]);
+    float top = fx2f(vis->gzt) - v_z, bot = top - g->h;
+    sp->x0 = fmaxv(floorf(s_cx + left * k), (float)win_x);
+    sp->x1 = fminv(ceilf(s_cx + right * k), (float)(win_x + win_w));
+    sp->y0 = fmaxv(floorf(s_cy - top * s_fy / sp->d), (float)win_y);
+    sp->y1 = fminv(ceilf(s_cy - bot * s_fy / sp->d), (float)(win_y + win_h));
+    return sp->x1 > sp->x0 && sp->y1 > sp->y0;
+}
+
+// mode 0: does anything hide part of the sprite? mode 1: draw what does (after the sprite)
+WARM static int sprite_occluders(const spr_t *sp, int mode)
+{
+    vtx_t polys[2][CLIPV];
+    int nv[2], masked, any = 0, scissored = 0;
+    // masked middle textures in front, far to near (drawsegs are stored near to far), inside the rectangle
+    for (const drawseg_t *ds = ds_p - 1; ds >= drawsegs; ds--) {
+        if (!sprite_clip_seg(sp, ds, polys, nv, &masked))
+            continue;
+        any = 1;
+        if (!mode)
+            return 1;
+        if (!masked)
+            continue;
+        wp_t a, b;
+        if (!seg_ends(ds->curline, &a, &b))
+            continue;
+        if (!scissored) {
+            int x0 = (int)sp->x0, y0 = (int)sp->y0;
+            set_scissor(x0, y0, (int)sp->x1 - x0, (int)sp->y1 - y0);
+            scissored = 1;
+        }
+        draw_masked(ds->curline, &a, &b);
     }
-    uint64_t k = 0;
-    for (int i = depth - 1, s = 63; i >= 0 && s >= 0; i--, s--)
-        k |= (uint64_t)bits[i] << s;
-    return k;
+    if (!any)
+        return 0;
+    if (scissored)
+        set_scissor(win_x, win_y, win_w, win_h);
+    // then what Doom's silhouettes hide, from WORLD
+    int bound = 0;
+    for (const drawseg_t *ds = ds_p - 1; ds >= drawsegs; ds--) {
+        if (!sprite_clip_seg(sp, ds, polys, nv, &masked))
+            continue;
+        for (int k = 0; k < 2; k++) {
+            if (nv[k] < 3)
+                continue;
+            if (!bound) {
+                set_atest(0);
+                bind_rect(WORLD, 640, 480, FB_PITCH);
+                bound = 1;
+            }
+            emit_screen(polys[k], nv[k]);
+            gpu_stats.clips++;
+        }
+    }
+    return 1;
 }
 
 WARM static int spr_cmp(const void *a, const void *b)
 {
+    // Doom's order (R_SortVisSprites): by scale, the earlier vissprite first between equals
     const spr_t *x = a, *y = b;
-    if (x->key != y->key)
-        return x->key > y->key ? -1 : 1;
-    return x->d > y->d ? -1 : x->d < y->d;
+    if (x->vis->scale != y->vis->scale)
+        return x->vis->scale < y->vis->scale ? -1 : 1;
+    return x->vis < y->vis ? -1 : 1;
+}
+
+// all the sprites, far to near, after the world
+WARM static void draw_sprites(void)
+{
+    nsprs = 0;
+    for (const vissprite_t *vs = vissprites; vs < vissprite_p && nsprs < MAXVISSPRITES; vs++) {
+        float gx = fx2f(vs->gx) - v_x, gy = fx2f(vs->gy) - v_y;
+        float d = gx * v_cos + gy * v_sin;
+        if (d < 4)
+            continue;
+        sprs[nsprs].vis = vs;
+        sprs[nsprs].d = d;
+        if (sprite_rect(&sprs[nsprs]))
+            nsprs++;
+    }
+    if (!nsprs || (gpu_debug & 4))
+        return;
+    qsort(sprs, nsprs, sizeof sprs[0], spr_cmp);
+    // copy the part of the view that clipped sprites cover to WORLD
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int i = 0; i < nsprs; i++)
+        if (sprite_occluders(&sprs[i], 0)) {
+            x0 = fminv(x0, sprs[i].x0);
+            y0 = fminv(y0, sprs[i].y0);
+            x1 = fmaxv(x1, sprs[i].x1);
+            y1 = fmaxv(y1, sprs[i].y1);
+        }
+    uint32_t backbuf = back ? FB1 : FB0;
+    if (x1 > x0) {
+        set_target(WORLD);
+        set_scissor(win_x, win_y, win_w, win_h);
+        set_atest(0);
+        bind_rect(backbuf, 640, 480, FB_PITCH);
+        screen_quad(x0, y0, x1, y1, x0, y0, x1, y1);
+        set_target(backbuf);
+        set_scissor(win_x, win_y, win_w, win_h);
+    }
+    for (int i = 0; i < nsprs; i++) {
+        draw_sprite(&sprs[i]);
+        if (x1 > x0)
+            sprite_occluders(&sprs[i], 1);
+    }
 }
 
 WARM static void draw_subsector(int ss)
@@ -1392,6 +1653,7 @@ WARM static void frame_begin(void)
     frame_open = 1;
     frame_t0 = gpu_micros();
     gpu_stats.dwords = gpu_stats.polys = gpu_stats.quads = gpu_stats.subsectors = gpu_stats.sprites = 0;
+    gpu_stats.clips = 0;
     gpu_stats.state = 0;
     set_target(back ? FB1 : FB0);
 }
@@ -1428,28 +1690,9 @@ WARM void gpu_view_end(void)
     screen_quad((float)win_x, (float)win_y, (float)(win_x + win_w), (float)(win_y + win_h), 0, 0, 0, 0);
     set_comb(COMB_TEX, 0);
 
-    // sprites, with the order key of the leaf each one stands in
-    nsprs = 0;
-    for (const vissprite_t *vs = vissprites; vs < vissprite_p && nsprs < MAXVISSPRITES; vs++) {
-        float gx = fx2f(vs->gx) - v_x, gy = fx2f(vs->gy) - v_y;
-        float d = gx * v_cos + gy * v_sin;
-        if (d < 4)
-            continue;
-        sprs[nsprs++] = (spr_t){vs, ss_key(vs->gpu_ss), d};
-    }
-    qsort(sprs, nsprs, sizeof sprs[0], spr_cmp);
-
-    int si = 0;
-    for (int i = nvisited - 1; i >= 0; i--) {
-        uint64_t k = nsprs ? ss_key(visited[i]) : 0;
-        while (si < nsprs && sprs[si].key > k)
-            draw_sprite(&sprs[si++]);
+    for (int i = nvisited - 1; i >= 0; i--)
         draw_subsector(visited[i]);
-        while (si < nsprs && sprs[si].key == k)
-            draw_sprite(&sprs[si++]);
-    }
-    while (si < nsprs)
-        draw_sprite(&sprs[si++]);
+    draw_sprites();
     draw_psprites();
     set_scissor(0, 0, 640, 480);
 

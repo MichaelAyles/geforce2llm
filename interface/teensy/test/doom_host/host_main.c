@@ -229,9 +229,9 @@ void DG_DrawFrame(void)
         sky0 = gpu_sky_polys;
         gpu_frame(I_VideoBuffer);
         if (csv)
-            fprintf(csv, "#gpu,%d,%u,%u,%u,%u,%u,%u,%llu\n", frame_no + 1, gpu_stats.dwords, gpu_stats.ovl_dwords,
+            fprintf(csv, "#gpu,%d,%u,%u,%u,%u,%u,%u,%llu,%u\n", frame_no + 1, gpu_stats.dwords, gpu_stats.ovl_dwords,
                     gpu_stats.subsectors, gpu_stats.quads, gpu_stats.polys, gpu_stats.sprites,
-                    (unsigned long long)(nvf_stats.pixels - px));
+                    (unsigned long long)(nvf_stats.pixels - px), gpu_stats.clips);
     } else
 #endif
     dg_video_frame(I_VideoBuffer);
@@ -304,12 +304,13 @@ static void report(void)
            (unsigned long long)fake_counts.stray_writes);
 #ifdef DOOM_GPU
     printf("host: GPU %u frames, %llu push dwords (%.0f a frame), fake card: %llu methods, %llu prims, %llu triangles, "
-           "%llu pixels, %llu errors, %llu bad formats, %llu stray vertices, %llu nested begins\n", gpu_stats.frames,
+           "%llu pixels, %llu errors, %llu bad formats, %llu stray vertices, %llu nested begins, %llu stale texels\n", gpu_stats.frames,
            (unsigned long long)gpu_stats.dwords_total, gpu_stats.frames ? (double)gpu_stats.dwords_total / gpu_stats.frames : 0,
            (unsigned long long)nvf_stats.methods, (unsigned long long)nvf_stats.prims,
            (unsigned long long)nvf_stats.triangles, (unsigned long long)nvf_stats.pixels,
            (unsigned long long)nvf_stats.errors, (unsigned long long)nvf_stats.bad_format,
-           (unsigned long long)nvf_stats.stray_vertices, (unsigned long long)nvf_stats.nested_begin);
+           (unsigned long long)nvf_stats.stray_vertices, (unsigned long long)nvf_stats.nested_begin,
+           (unsigned long long)nvf_stats.stale_reads);
 #endif
     for (int gs = 0; gs < 4; gs++) {
         if (!per_state[gs].frames)
