@@ -19,8 +19,8 @@ import re
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SCEN = ROOT / "fpga" / "scenarios"
-BUILD = ROOT / "fpga" / "build"
+SCEN = ROOT.parent / "fpga" / "scenarios"
+BUILD = ROOT.parent / "fpga" / "build"
 IMAGE = "raetro/quartus:21.1.1"
 DEVICE = "EP4CE22F17C6"
 
@@ -258,7 +258,7 @@ def main():
             for e in r["errors"][:15] + r["critical"][:15] + r["fastreg_warnings"][:10]:
                 out.append(f"- `{e[:300]}`\n")
             out.append("\n")
-    (ROOT / "fpga" / "QUARTUS_CHECK.md").write_text("".join(out))
+    (ROOT.parent / "fpga" / "QUARTUS_CHECK.md").write_text("".join(out))
     print("".join(out))
 
 

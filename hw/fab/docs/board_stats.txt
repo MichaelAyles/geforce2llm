@@ -1,0 +1,61 @@
+PCB statistics report
+=====================
+- Date: Wed 25 Nov 2026 02:39:27 PM GMT
+- Project: geforce2llm
+- Board name: geforce2llm
+
+Board
+-----
+- Width: 180.0000 mm
+- Height: 100.0000 mm
+- Area: 17992.086 mm²
+- Front copper area: 2398.023 mm²
+- Back copper area: 1546.903 mm²
+- Min track clearance: 0.2000 mm
+- Min track width: 0.1500 mm
+- Min drill diameter: 0.3000 mm
+- Board stackup thickness: 1.6000 mm
+
+- Front footprint area: 4766.693 mm²
+- Back footprint area: 1631.404 mm²
+- Front component density: 26.49 %
+- Back component density: 9.07 %
+Pads
+----
+- Through hole: 110
+- SMD: 315
+- Connector: 0
+- NPTH: 8
+- Castellated: 0
+- Press-fit: 0
+
+Vias
+----
+- Through vias: 159
+- Blind vias: 0
+- Buried vias: 0
+- Micro vias: 0
+
+Components
+----------
+
+|              | Front Side | Back Side | Total |
+|--------------|------------|-----------|-------|
+|THT:          |         15 |         0 |    15 |
+|SMD:          |         79 |         0 |    79 |
+|Unspecified:  |          8 |         0 |     8 |
+|Total:        |        102 |         0 |   102 |
+
+Drill holes
+-----------
+
+| Count | Shape |    X Size |    Y Size | Plated | Via/Pad | Start Layer | Stop Layer |
+|-------|-------|-----------|-----------|--------|---------|-------------|------------|
+|   150 | Round | 0.3000 mm | 0.3000 mm |    PTH |     Via |        F.Cu |       B.Cu |
+|   101 | Round | 1.0000 mm | 1.0000 mm |    PTH |     Pad |        F.Cu |       B.Cu |
+|     9 | Round | 0.4000 mm | 0.4000 mm |    PTH |     Via |        F.Cu |       B.Cu |
+|     8 | Round | 3.2000 mm | 3.2000 mm |   NPTH |     Pad |        F.Cu |       B.Cu |
+|     4 | Round | 1.3000 mm | 1.3000 mm |    PTH |     Pad |        F.Cu |       B.Cu |
+|     2 | Round | 0.8000 mm | 0.8000 mm |    PTH |     Pad |        F.Cu |       B.Cu |
+|     2 |  Slot | 1.0000 mm | 3.0000 mm |    PTH |     Pad |        F.Cu |       B.Cu |
+|     1 |  Slot | 3.0000 mm | 1.0000 mm |    PTH |     Pad |        F.Cu |       B.Cu |

@@ -130,10 +130,10 @@ class Part:
 def circuit():
     agp = list(csv.DictReader(open(ROOT / "spec/agp_pins.csv")))
     hdr = list(csv.DictReader(open(ROOT / "spec/de0nano_headers.csv")))
-    plan = json.load(open(ROOT / "fpga/scenarios" / SCENARIO / "plan.json"))
+    plan = json.load(open(ROOT.parent / "fpga/scenarios" / SCENARIO / "plan.json"))
     if not plan.get("physically_possible", False):
         sys.exit(f"gen_schematic: scenario {SCENARIO} is not physically possible (see fpga/scenarios/SUMMARY.md)")
-    asg = list(csv.DictReader(open(ROOT / "fpga/scenarios" / SCENARIO / "assignment.csv")))
+    asg = list(csv.DictReader(open(ROOT.parent / "fpga/scenarios" / SCENARIO / "assignment.csv")))
     P = []
     n = {"R": 0, "C": 0, "D": 0, "TP": 0, "H": 0, "RN": 0, "FLG": 0}
 

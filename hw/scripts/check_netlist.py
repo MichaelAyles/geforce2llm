@@ -141,7 +141,7 @@ def main():
     check(len(nets.get("AGP_CLK", [])) == 2, f"AGP_CLK has {len(nets.get('AGP_CLK', []))} nodes, want 2 (FPGA pin + R)")
 
     # 8. every FPGA net reaches the Nano pin the pin plan says
-    asg = list(csv.DictReader(open(ROOT / "fpga/scenarios" / SCENARIO / "assignment.csv")))
+    asg = list(csv.DictReader(open(ROOT.parent / "fpga/scenarios" / SCENARIO / "assignment.csv")))
     for r in (r for r in asg if r["port"] not in ("CARD_PWR_EN",)):     # retired port, pin left spare
         got = net_of("NANO1", f"{r['header']}_{r['header_pin']}")
         check(got == r["port"], f"Nano {r['header']}_{r['header_pin']}: {got!r}, plan says {r['port']!r}")

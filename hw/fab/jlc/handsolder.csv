@@ -1,0 +1,20 @@
+Designators,Value,Footprint,Qty,LCSC,Manufacturer,MPN,Note
+C1,100uF 25V,CP_Radial_D8.0mm_P3.50mm,1,C134705,Lelon,SG-101M1EBK-0807,
+D1,SMBJ15A,D_SMB,1,C113988,MDD,SMBJ15A,
+F1,T3.15A 5x20,Fuseholder_Clip-5x20mm_Littelfuse_100_Inline_P20.50x4.60mm_D1.30mm_Horizontal,2,C151074,Littelfuse,01000056Z,"fuse: C63326 Xucheng 5T.3150210000R1, T3.15A 5x20 glass"
+J1,12V 5.5/2.1mm (M11),BarrelJack_Horizontal,1,C381116,XKB,DC-005-5A-2.0,
+J2,"SW1 rocker, 3A @ 12V (off-board)",JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical,1,C158012,JST,B2B-XH-A(LF)(SN),mate: C144401 XHP-2 + 2x C140573 SXH-001T-P0.6; SW1 rocker e.g. C268222 HONGJU MR1-110-C5N-BB
+J3,Debug (8 x JA spare),PinHeader_2x05_P2.54mm_Vertical,1,C492422,XFCN,PZ254V-12-10P,
+NANO1,DE0-Nano,DE0-Nano_Carrier_PROVISIONAL,2,C5124634,BOOMELE,2.54-2*20P,"2x20 female sockets, 8.5 mm; the DE0-Nano itself is from Terasic"
+R8,0R,R_2512_6332Metric,1,C556651,Milliohm,HoT2512D-3W-0R,
+TP1,+12V_IN,TestPoint_Loop_D2.50mm_Drill1.0mm,1,C238122,Keystone,5001,
+"TP2,TP3,TP4",GND,TestPoint_Loop_D2.50mm_Drill1.0mm,3,C238122,Keystone,5001,
+TP5,+5V,TestPoint_Loop_D2.50mm_Drill1.0mm,1,C238122,Keystone,5001,
+TP7,+3V3_CARD,TestPoint_Loop_D2.50mm_Drill1.0mm,1,C238122,Keystone,5001,
+TP8,+3V3_REG,TestPoint_Loop_D2.50mm_Drill1.0mm,1,C238122,Keystone,5001,
+TP9,NANO_VSYS,TestPoint_Loop_D2.50mm_Drill1.0mm,1,C238122,Keystone,5001,
+TP10,+12V_CARD,TestPoint_Loop_D2.50mm_Drill1.0mm,1,C238122,Keystone,5001,
+SW1,"rocker switch, SPST, 3 A @ 12 V min, panel/lead-wired to J2",off-board,1,C268222,HONGJU,MR1-110-C5N-BB,
+J2 mate,JST XH 2-pin housing + 2 contacts,off-board,1,C144401 + 2x C140573,JST,XHP-2 + SXH-001T-P0.6,
+H1-H4,M3 x 20 standoffs + screws (legs),off-board,4,,,,
+DE0-Nano,Terasic DE0-Nano,off-board,1,,Terasic,P0082,

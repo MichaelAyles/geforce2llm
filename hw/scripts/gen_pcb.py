@@ -182,7 +182,7 @@ def main():
         sys.exit(f"gen_pcb: {PCB.relative_to(ROOT)} exists; it may hold your placement and routing. "
                  "Pass --force to regenerate it from scratch.")
     scen = gen_schematic.SCENARIO
-    plan = json.load(open(ROOT / "fpga/scenarios" / scen / "plan.json"))
+    plan = json.load(open(ROOT.parent / "fpga/scenarios" / scen / "plan.json"))
     if not plan.get("physically_possible", False):
         sys.exit(f"gen_pcb: scenario {scen} is not physically possible")
     comps, pin_net = netlist()

@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>geforce2llm carrier: placement check</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f24; --line: #2c3038; --text: #e6e8eb; --muted: #9097a1;
+    --board: #1f4a33; --board-edge: #c9d1c9; --pad: #c8a54a; --silk: #e9ece6;
+    --jlc: #4aa3ff; --hand: #ffb547; --none: #9b8cff; --ok: #3ccf7a; --miss: #ff4d5e;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display: grid; grid-template-columns: 1fr 360px; height: 100vh; }
+  header { grid-column: 1 / -1; }
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px;
+    border-bottom: 1px solid var(--line); background: var(--panel); }
+  .bar h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 600; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line);
+    border-radius: 999px; cursor: pointer; user-select: none; background: transparent; color: var(--text); font: inherit; }
+  .chip[aria-pressed="false"] { opacity: .4; }
+  .dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .stage { flex: 1; position: relative; overflow: hidden; cursor: grab; }
+  .stage.dragging { cursor: grabbing; }
+  svg#board { width: 100%; height: 100%; display: block; }
+  .hint { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  .zoom { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 4px; }
+  .zoom button { width: 32px; height: 32px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); font-size: 16px; cursor: pointer; }
+
+  /* board graphics */
+  .outline { fill: var(--board); stroke: var(--board-edge); stroke-width: .25; fill-rule: evenodd; }
+  .art { fill: #d9b45a; opacity: .35; fill-rule: evenodd; }
+  .bsilk { fill: var(--silk); opacity: .35; fill-rule: evenodd; }
+  .part .hit { fill: rgba(255,255,255,0); stroke: none; }
+  .part .crt { fill: none; stroke-width: .12; stroke-dasharray: .4 .3; opacity: .55; }
+  .part .fab { fill: var(--silk); opacity: .45; fill-rule: evenodd; }
+  .part .pad { fill: var(--pad); fill-rule: evenodd; }
+  .part .pad.p1 { fill: #e6c766; }
+  .part .hole { fill: #0c0e10; }
+  .part .lbl { fill: #fff; font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700;
+    text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke;
+    stroke: rgba(0,0,0,.75); stroke-linejoin: round; }
+  .part { cursor: pointer; }
+  .part.jlc .crt  { stroke: var(--jlc); }
+  .part.hand .crt { stroke: var(--hand); }
+  .part.none .crt { stroke: var(--none); }
+  .part.cat-off { opacity: .12; }
+  .part.dim { opacity: .15; }
+  .part:hover .hit, .part.sel .hit { fill: rgba(255,255,255,.14); }
+  .part:hover .crt, .part.sel .crt { opacity: 1; stroke-width: .3; stroke-dasharray: none; }
+  .part.st-ok .hit { fill: rgba(60,207,122,.28); }
+  .part.st-ok .crt { stroke: var(--ok); opacity: 1; stroke-dasharray: none; }
+  .part.st-miss .hit { fill: rgba(255,77,94,.45); }
+  .part.st-miss .crt { stroke: var(--miss); opacity: 1; stroke-width: .35; stroke-dasharray: none; }
+  .part.flash .crt { animation: flash .9s ease-out 2; }
+  @keyframes flash { 0% { stroke: #fff; stroke-width: 1.2; } 100% { stroke-width: .3; } }
+
+  /* tooltip */
+  .tip { position: fixed; z-index: 10; pointer-events: none; background: #0d0f12; border: 1px solid #3a404a;
+    border-radius: 8px; padding: 10px 12px; min-width: 240px; max-width: 360px; box-shadow: 0 8px 28px rgba(0,0,0,.5);
+    display: none; }
+  .tip .ref { font: 700 16px ui-monospace, Menlo, Consolas, monospace; }
+  .tip .val { font-size: 14px; margin: 2px 0 8px; }
+  .tip table { border-collapse: collapse; width: 100%; }
+  .tip td { padding: 1px 0; vertical-align: top; }
+  .tip td:first-child { color: var(--muted); padding-right: 10px; white-space: nowrap; }
+  .tip .tag { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; color: #111; }
+  .tip .note { margin-top: 6px; color: var(--muted); font-size: 12px; }
+
+  /* sidebar */
+  aside { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .side-top { padding: 12px 14px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+  .stats { display: flex; gap: 12px; color: var(--muted); }
+  .stats b { color: var(--text); }
+  .stats .m b { color: var(--miss); }
+  .stats .o b { color: var(--ok); }
+  input[type=search] { width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font: inherit; }
+  .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+    cursor: pointer; font: inherit; font-size: 12px; }
+  .btn:hover { border-color: #4a515c; }
+  .list { overflow: auto; flex: 1; }
+  .grp { padding: 8px 14px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+    position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .item { display: grid; grid-template-columns: 58px 1fr auto; gap: 8px; align-items: center; padding: 5px 14px;
+    border-bottom: 1px solid #23272d; cursor: pointer; }
+  .item:hover, .item.sel { background: #252a31; }
+  .item .r { font: 600 12px ui-monospace, Menlo, Consolas, monospace; }
+  .item .v { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item.st-miss .r { color: var(--miss); }
+  .item.st-ok .r { color: var(--ok); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { border: 0; background: transparent; color: var(--muted); padding: 2px 7px; cursor: pointer; font: inherit; font-size: 11px; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on.ok { background: var(--ok); color: #071; color: #062b16; }
+  .seg button.on.miss { background: var(--miss); color: #2b0509; }
+  .item.hidden { display: none; }
+  .legend { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="main">
+    <div class="bar">
+      <h1>geforce2llm carrier: top side</h1>
+      <button class="chip" data-cat="jlc" aria-pressed="true"><span class="dot" style="background:var(--jlc)"></span>JLC placed <span class="n"></span></button>
+      <button class="chip" data-cat="hand" aria-pressed="true"><span class="dot" style="background:var(--hand)"></span>Hand fit <span class="n"></span></button>
+      <button class="chip" data-cat="none" aria-pressed="true"><span class="dot" style="background:var(--none)"></span>No part / DNP / jumper <span class="n"></span></button>
+      <button class="chip" id="labelsChip" aria-pressed="true">Labels</button>
+    </div>
+    <div class="stage" id="stage">
+      <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="hint">Hover a part for details · click to cycle: unchecked → fitted ✓ → missing ✗ · scroll to zoom, drag to pan</div>
+      <div class="zoom"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button><button id="zfit" title="Fit board">⤢</button></div>
+    </div>
+  </div>
+  <aside>
+    <div class="side-top">
+      <div class="stats">
+        <span><b id="sTotal">0</b> parts</span>
+        <span class="o"><b id="sOk">0</b> fitted</span>
+        <span class="m"><b id="sMiss">0</b> missing</span>
+        <span><b id="sLeft">0</b> unchecked</span>
+      </div>
+      <input type="search" id="q" placeholder="Search ref, value, LCSC, MPN…">
+      <div class="row-btns">
+        <button class="btn" id="onlyMiss">Show missing only</button>
+        <button class="btn" id="copyMiss">Copy missing list</button>
+        <button class="btn" id="reset">Reset marks</button>
+      </div>
+      <div class="legend">Marks are saved in this browser.</div>
+    </div>
+    <div class="list" id="list"></div>
+  </aside>
+</div>
+<div class="tip" id="tip"></div>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const NS = 'http://www.w3.org/2000/svg';
+  const KEY = 'geforce2llm-placement-v1';
+  const CAT = { jlc: 'JLC placed', hand: 'Hand fit (you)', none: 'Not fitted / board feature' };
+  const CATCOL = { jlc: 'var(--jlc)', hand: 'var(--hand)', none: 'var(--none)' };
+  let marks = {};
+  try { marks = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) {} };
+
+  const svg = document.getElementById('board');
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+  const [bx, by, bw, bh] = D.bbox;
+  const pad = 4;
+  let vb = { x: bx - pad, y: by - pad, w: bw + 2 * pad, h: bh + 2 * pad };
+  const fitVB = { ...vb };
+  const setVB = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  setVB();
+
+  const root = el('g', {}, svg);
+  D.board.length && el('path', { class: 'outline', d: D.board.join('') }, root);
+  D.art.length && el('path', { class: 'art', d: D.art.join('') }, root);
+  D.silk.length && el('path', { class: 'bsilk', d: D.silk.join('') }, root);
+
+  const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  const parts = D.parts.slice().sort((a, b) => natural(a.ref, b.ref));
+  const byRef = {};
+  // draw big parts first so small ones sit on top and get the hover
+  const drawOrder = parts.slice().sort((a, b) => b.bbox[2] * b.bbox[3] - a.bbox[2] * a.bbox[3]);
+  for (const p of drawOrder) {
+    const g = el('g', { class: `part ${p.how}`, 'data-ref': p.ref }, root);
+    const hitD = p.crt.length ? p.crt.join('')
+      : `M${p.bbox[0]},${p.bbox[1]}h${p.bbox[2]}v${p.bbox[3]}h${-p.bbox[2]}Z`;
+    el('path', { class: 'hit', d: hitD }, g);
+    if (p.fab.length) el('path', { class: 'fab', d: p.fab.join('') }, g);
+    for (const pd of p.pads) {
+      if (pd.d) el('path', { class: 'pad' + (pd.pin1 && p.pads.length > 2 ? ' p1' : ''), d: pd.d }, g);
+      if (pd.h) el('circle', { class: 'hole', cx: pd.h[0], cy: pd.h[1], r: pd.h[2] }, g);
+    }
+    el('path', { class: 'crt', d: hitD }, g);
+    const size = Math.max(0.6, Math.min(2.4, Math.min(p.bbox[2], p.bbox[3]) * 0.42, p.bbox[2] / (p.ref.length * 0.62)));
+    const cx = p.bbox[0] + p.bbox[2] / 2, cy = p.bbox[1] + p.bbox[3] / 2;
+    const t = el('text', { class: 'lbl', x: cx, y: cy, 'font-size': size, 'stroke-width': size * 0.22 }, g);
+    t.textContent = p.ref;
+    p.g = g; byRef[p.ref] = p;
+  }
+
+  // sidebar list
+  const list = document.getElementById('list');
+  for (const cat of ['jlc', 'hand', 'none']) {
+    const ps = parts.filter(p => p.how === cat);
+    document.querySelector(`.chip[data-cat="${cat}"] .n`).textContent = ps.length;
+    const h = document.createElement('div'); h.className = 'grp';
+    h.innerHTML = `<span class="dot" style="background:${CATCOL[cat]};margin-right:6px"></span>${CAT[cat]} · ${ps.length}`;
+    list.appendChild(h);
+    for (const p of ps) {
+      const it = document.createElement('div'); it.className = 'item'; it.dataset.ref = p.ref;
+      it.innerHTML = `<span class="r"></span><span class="v"></span>
+        <span class="seg"><button class="ok" title="Fitted">✓</button><button class="miss" title="Missing">✗</button></span>`;
+      it.querySelector('.r').textContent = p.ref;
+      it.querySelector('.v').textContent = p.value + (p.lcsc ? ' · ' + p.lcsc : '');
+      it.querySelector('.v').title = p.value;
+      it.querySelector('.ok').onclick = e => { e.stopPropagation(); setMark(p.ref, marks[p.ref] === 'ok' ? null : 'ok'); };
+      it.querySelector('.miss').onclick = e => { e.stopPropagation(); setMark(p.ref, marks[p.ref] === 'miss' ? null : 'miss'); };
+      it.onclick = () => focusPart(p.ref);
+      it.onmouseenter = () => p.g.classList.add('sel');
+      it.onmouseleave = () => p.g.classList.remove('sel');
+      p.item = it; list.appendChild(it);
+    }
+  }
+
+  function setMark(ref, m) {
+    if (m) marks[ref] = m; else delete marks[ref];
+    save(); paint(ref); stats(); applyFilter();
+  }
+  function paint(ref) {
+    const p = byRef[ref], m = marks[ref];
+    for (const node of [p.g, p.item]) {
+      node.classList.toggle('st-ok', m === 'ok'); node.classList.toggle('st-miss', m === 'miss');
+    }
+    p.item.querySelector('.ok').classList.toggle('on', m === 'ok');
+    p.item.querySelector('.miss').classList.toggle('on', m === 'miss');
+  }
+  function stats() {
+    const counted = parts.filter(p => p.how !== 'none');
+    const n = s => counted.filter(p => marks[p.ref] === s).length;
+    document.getElementById('sTotal').textContent = counted.length;
+    document.getElementById('sOk').textContent = n('ok');
+    document.getElementById('sMiss').textContent = n('miss');
+    document.getElementById('sLeft').textContent = counted.length - n('ok') - n('miss');
+  }
+  parts.forEach(p => paint(p.ref)); stats();
+
+  // filters
+  const catOn = { jlc: true, hand: true, none: true };
+  let onlyMiss = false;
+  const q = document.getElementById('q');
+  function applyFilter() {
+    const s = q.value.trim().toLowerCase();
+    for (const p of parts) {
+      const hay = [p.ref, p.value, p.lcsc, p.mpn, p.mfr, p.fp].join(' ').toLowerCase();
+      const match = (!s || hay.includes(s)) && (!onlyMiss || marks[p.ref] === 'miss');
+      p.g.classList.toggle('cat-off', !catOn[p.how]);
+      p.g.classList.toggle('dim', catOn[p.how] && !match);
+      p.item.classList.toggle('hidden', !catOn[p.how] || !match);
+    }
+  }
+  document.querySelectorAll('.chip[data-cat]').forEach(c => c.onclick = () => {
+    catOn[c.dataset.cat] = !catOn[c.dataset.cat]; c.setAttribute('aria-pressed', catOn[c.dataset.cat]); applyFilter();
+  });
+  const labelsChip = document.getElementById('labelsChip');
+  labelsChip.onclick = () => { const on = labelsChip.getAttribute('aria-pressed') !== 'true';
+    labelsChip.setAttribute('aria-pressed', on); svg.querySelectorAll('.lbl').forEach(t => t.style.display = on ? '' : 'none'); };
+  q.oninput = applyFilter;
+  const om = document.getElementById('onlyMiss');
+  om.onclick = () => { onlyMiss = !onlyMiss; om.textContent = onlyMiss ? 'Show all' : 'Show missing only'; applyFilter(); };
+  document.getElementById('reset').onclick = () => {
+    if (!Object.keys(marks).length) return;
+    marks = {}; save(); parts.forEach(p => paint(p.ref)); stats(); applyFilter();
+  };
+  document.getElementById('copyMiss').onclick = async (e) => {
+    const miss = parts.filter(p => marks[p.ref] === 'miss');
+    const txt = miss.length ? miss.map(p => [p.ref, p.value, p.lcsc, p.mfr, p.mpn].filter(Boolean).join('\t')).join('\n') : '(none marked missing)';
+    try { await navigator.clipboard.writeText(txt); e.target.textContent = 'Copied ' + miss.length; }
+    catch (_) { e.target.textContent = 'Copy failed'; console.log(txt); }
+    setTimeout(() => e.target.textContent = 'Copy missing list', 1500);
+  };
+
+  // tooltip
+  const tip = document.getElementById('tip');
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function showTip(p, ev) {
+    const m = marks[p.ref];
+    const status = m === 'ok' ? '<span style="color:var(--ok)">✓ fitted</span>' : m === 'miss' ? '<span style="color:var(--miss)">✗ missing</span>' : '<span style="color:var(--muted)">unchecked</span>';
+    const fpName = p.fp.split(':').pop();
+    const rows = [
+      ['Fit by', `<span class="tag" style="background:${CATCOL[p.how]}">${CAT[p.how]}</span>${p.jlc && p.how !== 'none' ? ' <span style="color:var(--muted)">(' + esc(p.jlc) + ')</span>' : ''}`],
+      ['Status', status],
+      p.mpn && ['Part', esc([p.mfr, p.mpn].filter(Boolean).join(' '))],
+      p.lcsc && ['LCSC', esc(p.lcsc)],
+      ['Footprint', esc(fpName)],
+      ['Position', `${(p.x - D.bbox[0]).toFixed(2)}, ${(p.y - D.bbox[1]).toFixed(2)} mm from top-left · ${Math.round(p.rot)}°`],
+      ['Pads', p.pads.length],
+      p.dnp && ['DNP', '<span style="color:var(--miss)">Do not populate</span>'],
+    ].filter(Boolean);
+    tip.innerHTML = `<div class="ref">${esc(p.ref)}</div><div class="val">${esc(p.value)}</div>
+      <table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
+      ${p.note ? `<div class="note">${esc(p.note)}</div>` : ''}`;
+    tip.style.display = 'block'; moveTip(ev);
+  }
+  function moveTip(ev) {
+    const r = tip.getBoundingClientRect(); let x = ev.clientX + 16, y = ev.clientY + 16;
+    if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 16;
+    if (y + r.height > innerHeight - 8) y = innerHeight - r.height - 8;
+    tip.style.left = x + 'px'; tip.style.top = Math.max(8, y) + 'px';
+  }
+  const partOf = t => { const g = t.closest && t.closest('.part'); return g ? byRef[g.dataset.ref] : null; };
+  svg.addEventListener('mousemove', ev => {
+    if (drag) return;
+    const p = partOf(ev.target);
+    if (p && !p.g.classList.contains('cat-off')) showTip(p, ev); else tip.style.display = 'none';
+  });
+  svg.addEventListener('mouseleave', () => tip.style.display = 'none');
+
+  // click to cycle mark (ignored if it was a drag)
+  const CYCLE = { undefined: 'ok', ok: 'miss', miss: undefined };
+  svg.addEventListener('click', ev => {
+    if (moved) return;
+    const p = partOf(ev.target); if (!p || p.g.classList.contains('cat-off')) return;
+    setMark(p.ref, CYCLE[marks[p.ref]]);
+    showTip(p, ev);
+    p.item.scrollIntoView({ block: 'nearest' });
+    document.querySelectorAll('.item.sel').forEach(i => i.classList.remove('sel')); p.item.classList.add('sel');
+  });
+
+  function focusPart(ref) {
+    const p = byRef[ref];
+    const w = Math.max(30, p.bbox[2] * 4), h = w * (vb.h / vb.w);
+    vb = { x: p.bbox[0] + p.bbox[2] / 2 - w / 2, y: p.bbox[1] + p.bbox[3] / 2 - h / 2, w, h }; setVB();
+    document.querySelectorAll('.item.sel').forEach(i => i.classList.remove('sel')); p.item.classList.add('sel');
+    p.g.classList.remove('flash'); void p.g.getBBox(); p.g.classList.add('flash');
+    setTimeout(() => p.g.classList.remove('flash'), 1900);
+  }
+
+  // zoom / pan
+  const stage = document.getElementById('stage');
+  const toSvg = (cx, cy) => { const r = svg.getBoundingClientRect();
+    // account for preserveAspectRatio meet
+    const s = Math.max(vb.w / r.width, vb.h / r.height);
+    const ox = (r.width * s - vb.w) / 2, oy = (r.height * s - vb.h) / 2;
+    return { x: vb.x - ox + (cx - r.left) * s, y: vb.y - oy + (cy - r.top) * s, s }; };
+  function zoomAt(f, cx, cy) {
+    const r = svg.getBoundingClientRect();
+    if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+    const pt = toSvg(cx, cy);
+    const nw = Math.min(fitVB.w * 3, Math.max(6, vb.w * f)), k = nw / vb.w;
+    vb = { x: pt.x - (pt.x - vb.x) * k, y: pt.y - (pt.y - vb.y) * k, w: vb.w * k, h: vb.h * k }; setVB();
+  }
+  stage.addEventListener('wheel', ev => { ev.preventDefault(); zoomAt(Math.exp(ev.deltaY * 0.0015), ev.clientX, ev.clientY); }, { passive: false });
+  let drag = null, moved = false;
+  stage.addEventListener('pointerdown', ev => { if (ev.button !== 0 || ev.target.closest('.zoom')) return;
+    drag = { x: ev.clientX, y: ev.clientY, vb: { ...vb }, s: toSvg(0, 0).s }; moved = false; });
+  addEventListener('pointermove', ev => { if (!drag) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!moved && Math.hypot(dx, dy) < 4) return;
+    moved = true; stage.classList.add('dragging'); tip.style.display = 'none';
+    vb = { ...drag.vb, x: drag.vb.x - dx * drag.s, y: drag.vb.y - dy * drag.s }; setVB(); });
+  addEventListener('pointerup', () => { drag = null; stage.classList.remove('dragging'); setTimeout(() => moved = false, 0); });
+  document.getElementById('zin').onclick = () => zoomAt(1 / 1.4);
+  document.getElementById('zout').onclick = () => zoomAt(1.4);
+  document.getElementById('zfit').onclick = () => { vb = { ...fitVB }; setVB(); };
+  addEventListener('keydown', ev => { if (ev.target === q) return;
+    if (ev.key === '0' || ev.key === 'f') { vb = { ...fitVB }; setVB(); }
+    if (ev.key === '/') { ev.preventDefault(); q.focus(); } });
+})();
+</script>
+</body>
+</html>

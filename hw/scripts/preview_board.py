@@ -46,7 +46,7 @@ def place_core(nano, slot, plan, ox, oy):
 
 
 def build(scen, out):
-    plan = json.load(open(ROOT / "fpga/scenarios" / scen / "plan.json"))
+    plan = json.load(open(ROOT.parent / "fpga/scenarios" / scen / "plan.json"))
     if not plan.get("physically_possible", False):
         sys.exit(f"preview_board: scenario {scen} is not physically possible")
     lib = str(ROOT / "kicad/lib/geforce2llm.pretty")
