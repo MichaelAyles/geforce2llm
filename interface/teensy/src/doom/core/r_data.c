@@ -910,3 +910,22 @@ void R_PrecacheLevel (void)
 
 
 
+
+
+// geforce2llm: the composition of wall texture texnum, for the GeForce renderer (gpu_render.c), which uploads every
+// texture once as a paletted image (texture_t is private to this file)
+void R_GpuTextureInfo(int texnum, int *w, int *h, int *patchcount)
+{
+    texture_t *t = textures[texnum];
+    *w = t->width;
+    *h = t->height;
+    *patchcount = t->patchcount;
+}
+
+void R_GpuTexturePatch(int texnum, int i, int *lump, int *ox, int *oy)
+{
+    texpatch_t *p = &textures[texnum]->patches[i];
+    *lump = p->patch;
+    *ox = p->originx;
+    *oy = p->originy;
+}

@@ -12,6 +12,9 @@ WAD    ?= $(DOOM_WAD)
 ZONE   ?= 416
 ZONE2  ?= 85
 MODE   ?= 0
+# GPU=1: the GeForce renderer (src/doom/gpu_render.c, -DDOOM_GPU) against a fake NV11 (nv11_fake.c); built in
+# build-gpu/ as doom_host_gpu. make GPU=1 WAD=... test
+GPU    ?= 0
 
 CC     ?= gcc
 CFLAGS ?= -O2 -g
@@ -21,20 +24,29 @@ CFLAGS += -std=gnu99 -fno-strict-aliasing -Wno-unused-result -Wno-format-truncat
 
 CORE_SRC := $(wildcard $(CORE)/*.c)
 SRC      := $(CORE_SRC) $(DOOM)/dg_video.c $(DOOM)/wad_image.c host_main.c j3link_fake.c
-OBJ      := $(patsubst %.c,build/%.o,$(notdir $(SRC)))
+ifeq ($(GPU),1)
+CFLAGS   += -DDOOM_GPU
+SRC      += $(DOOM)/gpu_render.c nv11_fake.c
+B        := build-gpu
+BIN      := doom_host_gpu
+else
+B        := build
+BIN      := doom_host
+endif
+OBJ      := $(patsubst %.c,$(B)/%.o,$(notdir $(SRC)))
 
 vpath %.c $(CORE) $(DOOM) .
 
-all: doom_host
+all: $(BIN)
 
-doom_host: $(OBJ)
+$(BIN): $(OBJ)
 	$(CC) $(CFLAGS) -o $@ $(OBJ) -lm
 
-build/%.o: %.c | build
+$(B)/%.o: %.c | $(B)
 	$(CC) $(CFLAGS) -w -c $< -o $@
 
-build:
-	mkdir -p build
+$(B):
+	mkdir -p $(B)
 
 $(OUT):
 	mkdir -p $(OUT)
@@ -43,13 +55,13 @@ check-wad:
 	@test -n "$(WAD)" -a -f "$(WAD)" || { echo "set WAD=/path/to/doom1.wad (not in the repository)"; exit 1; }
 
 # title screen, then the attract loop (demos on E1M5 / E1M3 / E1M7 for the shareware WAD)
-title: doom_host check-wad | $(OUT)
-	./doom_host --wad $(WAD) --zone $(ZONE) --zone2 $(ZONE2) --mode $(MODE) --frames 1400 --out $(OUT) \
+title: $(BIN) check-wad | $(OUT)
+	./$(BIN) --wad $(WAD) --zone $(ZONE) --zone2 $(ZONE2) --mode $(MODE) --frames 1400 --out $(OUT) \
 	    --shot 20,200,400,700,1000,1300 --csv $(OUT)/title.csv
 
 # E1M1 (skill 3), walking forward, turning, firing, opening the first door
-e1m1: doom_host check-wad | $(OUT)
-	./doom_host --wad $(WAD) --zone $(ZONE) --zone2 $(ZONE2) --mode $(MODE) --frames 700 --out $(OUT) \
+e1m1: $(BIN) check-wad | $(OUT)
+	./$(BIN) --wad $(WAD) --zone $(ZONE) --zone2 $(ZONE2) --mode $(MODE) --frames 700 --out $(OUT) \
 	    --shot 30,120,250,400,520,690 --csv $(OUT)/e1m1.csv \
 	    --key 40:up:70 --key 115:left:12 --key 130:up:60 --key 150:fire:4 --key 200:right:20 \
 	    --key 225:up:120 --key 350:use:3 --key 360:up:90 --key 460:left:40 --key 505:fire:20 --key 530:up:150 \
@@ -68,6 +80,6 @@ zone-min: doom_host check-wad
 	    then hi=$$mid; else lo=$$mid; fi; done; echo "smallest zone that ran both tests: $$hi KB (64-bit host build)"
 
 clean:
-	rm -rf build doom_host
+	rm -rf build build-gpu doom_host doom_host_gpu
 
 .PHONY: all title e1m1 test zone-min clean check-wad

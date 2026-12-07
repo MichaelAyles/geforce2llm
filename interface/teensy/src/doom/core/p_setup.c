@@ -19,6 +19,9 @@
 
 
 
+#ifdef DOOM_GPU
+#include "gpu_render.h"     // geforce2llm
+#endif
 #include <math.h>
 
 #include "z_zone.h"
@@ -804,6 +807,9 @@ P_SetupLevel
     P_LoadSegs (lumpnum+ML_SEGS);
 
     P_GroupLines ();
+#ifdef DOOM_GPU
+    gpu_level_setup ();     // geforce2llm: BSP parents for the GeForce renderer (gpu_render.c)
+#endif
     P_LoadReject (lumpnum+ML_REJECT);
 
     bodyqueslot = 0;

@@ -5,3 +5,5 @@ out/
 *.cfg
 *.wad
 *.WAD
+build-gpu/
+doom_host_gpu

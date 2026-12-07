@@ -21,6 +21,9 @@
 
 
 
+#ifdef DOOM_GPU
+#include "gpu_render.h"     // geforce2llm
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -393,6 +396,11 @@ R_StoreWallRange
 
     // mark the segment as visible for auto map
     linedef->flags |= ML_MAPPED;
+
+#ifdef DOOM_GPU
+    if (dg_gpu_active)
+	return;                 // geforce2llm: the GeForce draws walls from the subsector's segs (gpu_render.c)
+#endif
     
     // calculate rw_distance for scale calculation
     rw_normalangle = curline->angle + ANG90;

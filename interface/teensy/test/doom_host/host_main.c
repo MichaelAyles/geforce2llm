@@ -25,6 +25,23 @@
 #include "wad_image.h"
 #include "j3link.h"
 #include "j3link_fake.h"
+#ifdef DOOM_GPU
+#include <stdarg.h>
+#include "gpu_render.h"
+#include "nv11_fake.h"
+
+static uint64_t gpu_clock;
+uint32_t gpu_micros(void) { return (uint32_t)(gpu_clock++); }      // advances on every call: timeouts end
+
+void gpu_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    putchar('\n');
+}
+#endif
 
 #define FLASH_REGION_SIZE 0x4C0000u     // as on the Teensy: 0x60300000 .. 0x607C0000
 
@@ -189,6 +206,29 @@ static struct { uint64_t frames, dwords, max, moving_frames, moving_dwords; } pe
 
 void DG_DrawFrame(void)
 {
+#ifdef DOOM_GPU
+    static int gpu_tried;
+    if (!gpu_tried) {                   // the textures are loaded (R_Init) by the first frame
+        gpu_tried = 1;
+        extern int gpu_debug;
+        if (getenv("GPU_DEBUG"))
+            gpu_debug = atoi(getenv("GPU_DEBUG"));
+        if (gpu_init())
+            printf("host: gpu_init failed: software renderer\n");
+    }
+    if (dg_gpu_active && getenv("GPU_CARVE") && frame_no + 1 == atoi(getenv("GPU_CARVE"))) {
+        extern void gpu_dump_carve(const char *);
+        char p[512]; snprintf(p, sizeof p, "%s/carve.txt", outdir); gpu_dump_carve(p);
+    }
+    if (dg_gpu_active) {
+        uint64_t px = nvf_stats.pixels;
+        gpu_frame(I_VideoBuffer);
+        if (csv)
+            fprintf(csv, "#gpu,%d,%u,%u,%u,%u,%u,%u,%llu\n", frame_no + 1, gpu_stats.dwords, gpu_stats.ovl_dwords,
+                    gpu_stats.subsectors, gpu_stats.quads, gpu_stats.polys, gpu_stats.sprites,
+                    (unsigned long long)(nvf_stats.pixels - px));
+    } else
+#endif
     dg_video_frame(I_VideoBuffer);
     frame_no++;
     now_us += 1000000 / TICRATE;
@@ -257,6 +297,15 @@ static void report(void)
            (unsigned long long)dg_video_stats.dwords_total, dg_video_stats.palette_loads,
            (unsigned long long)fake_counts.mem_writes, (unsigned long long)fake_counts.io_writes,
            (unsigned long long)fake_counts.stray_writes);
+#ifdef DOOM_GPU
+    printf("host: GPU %u frames, %llu push dwords (%.0f a frame), fake card: %llu methods, %llu prims, %llu triangles, "
+           "%llu pixels, %llu errors, %llu bad formats, %llu stray vertices, %llu nested begins\n", gpu_stats.frames,
+           (unsigned long long)gpu_stats.dwords_total, gpu_stats.frames ? (double)gpu_stats.dwords_total / gpu_stats.frames : 0,
+           (unsigned long long)nvf_stats.methods, (unsigned long long)nvf_stats.prims,
+           (unsigned long long)nvf_stats.triangles, (unsigned long long)nvf_stats.pixels,
+           (unsigned long long)nvf_stats.errors, (unsigned long long)nvf_stats.bad_format,
+           (unsigned long long)nvf_stats.stray_vertices, (unsigned long long)nvf_stats.nested_begin);
+#endif
     for (int gs = 0; gs < 4; gs++) {
         if (!per_state[gs].frames)
             continue;

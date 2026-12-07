@@ -22,6 +22,9 @@
 
 
 
+#ifdef DOOM_GPU
+#include "gpu_render.h"     // geforce2llm
+#endif
 #include <stdlib.h>
 #include <math.h>
 
@@ -863,6 +866,20 @@ void R_SetupFrame (player_t* player)
 void R_RenderPlayerView (player_t* player)
 {	
     R_SetupFrame (player);
+
+#ifdef DOOM_GPU
+    // geforce2llm: the GeForce draws the view (gpu_render.c); Doom's BSP walk picks the visible subsectors
+    if (dg_gpu_active)
+    {
+	R_ClearClipSegs ();
+	R_ClearDrawSegs ();
+	R_ClearSprites ();
+	gpu_view_begin ();
+	R_RenderBSPNode (numnodes-1);
+	gpu_view_end ();
+	return;
+    }
+#endif
 
     // Clear buffers.
     R_ClearClipSegs ();

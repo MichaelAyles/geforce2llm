@@ -368,6 +368,8 @@ typedef struct vissprite_s
     lighttable_t*	colormap;
    
     int			mobjflags;
+
+    int			gpu_ss;		// geforce2llm: the thing's subsector (gpu_render.c orders sprites by it)
     
 } vissprite_t;
 

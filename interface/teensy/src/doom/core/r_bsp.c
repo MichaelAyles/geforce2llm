@@ -19,6 +19,9 @@
 
 
 
+#ifdef DOOM_GPU
+#include "gpu_render.h"     // geforce2llm
+#endif
 #include "doomdef.h"
 
 #include "m_bbox.h"
@@ -505,6 +508,23 @@ void R_Subsector (int num)
     frontsector = sub->sector;
     count = sub->numlines;
     line = &segs[sub->firstline];
+
+#ifdef DOOM_GPU
+    // geforce2llm: the GeForce draws the view (gpu_render.c). Doom's walk still decides what is visible (the
+    // solid-seg clipping in R_AddLine) and collects the sprites; no visplanes, no drawsegs.
+    if (dg_gpu_active)
+    {
+	gpu_visit_subsector(num);
+	floorplane = ceilingplane = NULL;
+	R_AddSprites (frontsector);
+	while (count--)
+	{
+	    R_AddLine (line);
+	    line++;
+	}
+	return;
+    }
+#endif
 
     if (frontsector->floorheight < viewz)
     {

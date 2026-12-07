@@ -544,6 +544,7 @@ void R_ProjectSprite (mobj_t* thing)
     vis->scale = xscale<<detailshift;
     vis->gx = thing->x;
     vis->gy = thing->y;
+    vis->gpu_ss = thing->subsector - subsectors;     // geforce2llm (gpu_render.c)
     vis->gz = thing->z;
     vis->gzt = thing->z + spritetopoffset[lump];
     vis->texturemid = vis->gzt - viewz;

@@ -46,7 +46,10 @@ enum {
     DG_VIDEO_1X = 1,         // 320x200, centred: a quarter of the writes, a small picture
     DG_VIDEO_2X1 = 2,        // 640x200 in rows 20..219, for a mode whose CRTC doubles every scan line (doom_mode.py
                              // --doublescan, untested): the 2x2 picture for half the writes
+    DG_VIDEO_TEXTURE = 3,    // the GPU renderer (gpu_render.c): the changed dwords go 1:1 into a 320x200 texture in
+                             // VRAM at dg_video_tex_base, which the 3D engine draws over its picture
 };
+extern uint32_t dg_video_tex_base;
 #ifndef DOOM_VIDEO_MODE
 #define DOOM_VIDEO_MODE DG_VIDEO_2X2
 #endif
@@ -67,6 +70,7 @@ extern int dg_video_mode;    // DG_VIDEO_*, from DOOM_VIDEO_MODE
 void dg_video_init(void);                       // clear the whole framebuffer to colour 0, forget the last frame
 void dg_video_frame(const uint8_t *screen);     // load the palette if it changed, send the changed pixels
 void dg_video_invalidate(void);                 // send every pixel next frame
+void dg_video_palette(void);                    // load the palette into the DAC if it changed
 // a line (0 or 1) of status text under the picture, in the palette colour nearest to r,g,b (2x mode only)
 void dg_video_text(int line, const char *text, uint8_t r, uint8_t g, uint8_t b);
 

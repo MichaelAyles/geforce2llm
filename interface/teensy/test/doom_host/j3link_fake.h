@@ -7,7 +7,7 @@
 #define FAKE_FB_PITCH 640
 
 typedef struct {
-    uint64_t mem_writes, io_writes, bursts, stray_writes;
+    uint64_t mem_writes, mem_reads, io_writes, bursts, stray_writes;
 } fake_counts_t;
 
 extern uint8_t fake_fb[FAKE_FB_PITCH * FAKE_FB_H];

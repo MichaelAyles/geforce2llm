@@ -23,11 +23,14 @@
 //   A5 'V'                          send every pixel again (after the mode was set again from the PC)
 //   A5 'S'                          toggle the once-every-5-s "@STAT" line (frames/s, dwords a frame)
 //   A5 'B'                          reboot
+//   A5 'G'                          (DOOM_GPU builds) switch between the GeForce's 3D engine and the software
+//                                   renderer
 // Text from the firmware (Doom's console output, "@..." status lines) goes the other way.
 //
 // Optional: a USB keyboard on the Teensy's USB host port (DOOM_USBHOST, USBHost_t36).
 #include <Arduino.h>
 #include <string.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include "j3link.h"
 
@@ -81,6 +84,9 @@ extern "C" {
 #include "z_zone.h"
 #include "doom_platform.h"
 #include "wad_image.h"
+#ifdef DOOM_GPU
+#include "gpu_render.h"
+#endif
 void eepromemu_flash_write(void *addr, const void *data, uint32_t len);
 void eepromemu_flash_erase_64K_block(void *addr);
 extern unsigned long _flashimagelen, _ebss, _estack;
@@ -319,6 +325,35 @@ static void upload_wad(void)
     reboot();
 }
 
+#ifdef DOOM_GPU
+static bool gpu_ready;                  // gpu_init succeeded once (textures are in VRAM)
+
+static void gpu_toggle(void)
+{
+    if (dg_gpu_active) {
+        gpu_shutdown();
+        dg_video_mode = DOOM_VIDEO_MODE;
+        dg_video_init();
+        Serial.println("@GPU off: software renderer");
+    } else if (gpu_ready) {
+        gpu_resume();
+        Serial.println("@GPU on: the GeForce's 3D engine draws the view");
+    }
+}
+
+extern "C" uint32_t gpu_micros(void) { return micros(); }
+
+extern "C" void gpu_log(const char *fmt, ...)
+{
+    char buf[320];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    Serial.println(buf);
+}
+#endif
+
 static void poll_serial(void)
 {
     static int state;                   // 0 idle, 1 after A5, 2/3 waiting for the key of D/U
@@ -336,6 +371,9 @@ static void poll_serial(void)
             else if (c == 'V') dg_video_invalidate();
             else if (c == 'S') stats_on = !stats_on;
             else if (c == 'B') reboot();
+#ifdef DOOM_GPU
+            else if (c == 'G') gpu_toggle();
+#endif
             else if (c == 0xA5) state = 1;
             break;
         case 2:
@@ -460,6 +498,11 @@ void DG_Init(void)
     stat_t0 = ov_t0 = millis();
 }
 
+#ifdef DOOM_GPU
+static uint32_t ov_gpu_frames0;
+static uint64_t ov_gpu_dw0;
+#endif
+
 static void overlay(uint32_t now)
 {
     uint32_t dt = now - ov_t0;
@@ -481,6 +524,22 @@ static void overlay(uint32_t now)
              (unsigned long)s.frames, (unsigned long)s.ready_timeouts, (unsigned long)busy, locked / 1024,
              (locked + freeb) / 1024, peak / 1024, (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60),
              (unsigned long)(up % 60));
+#ifdef DOOM_GPU
+    if (dg_gpu_active) {
+        uint32_t fr = gpu_stats.frames - ov_gpu_frames0;
+        uint32_t gdw = fr ? (uint32_t)((gpu_stats.dwords_total - ov_gpu_dw0) / fr) : 0;
+        snprintf(l0, sizeof l0, " GeForce2 MX 3D engine, 640x480 | %lu.%lu fps | %lu push + %lu overlay dw/frame",
+                 (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10), (unsigned long)gdw, (unsigned long)dw);
+        snprintf(l1, sizeof l1, " %lu ss %lu quads %lu polys %lu spr | emit %lu us wait %lu us | %luK zone | %02lu:%02lu:%02lu",
+                 (unsigned long)gpu_stats.subsectors, (unsigned long)gpu_stats.quads, (unsigned long)gpu_stats.polys,
+                 (unsigned long)gpu_stats.sprites, (unsigned long)gpu_stats.emit_us, (unsigned long)gpu_stats.wait_us,
+                 (locked + freeb) / 1024, (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60),
+                 (unsigned long)(up % 60));
+        gpu_set_status(stats_on ? l0 : NULL, l1);
+        ov_gpu_frames0 = gpu_stats.frames;
+        ov_gpu_dw0 = gpu_stats.dwords_total;
+    }
+#endif
     dg_video_text(0, l0, 255, 255, 255);
     dg_video_text(1, l1, 255, 220, 64);
     ov_t0 = now;
@@ -490,6 +549,21 @@ static void overlay(uint32_t now)
 void DG_DrawFrame(void)
 {
     uint32_t us0 = micros();
+#ifdef DOOM_GPU
+    static bool gpu_tried;
+    if (!gpu_tried) {                   // here, not in DG_Init: the textures are loaded (R_Init) by the first frame
+        gpu_tried = true;
+        gpu_ready = gpu_init() == 0;
+        if (!gpu_ready) {
+            Serial.println("@GPU bring-up failed: software renderer");
+            dg_video_mode = DOOM_VIDEO_MODE;
+            dg_video_init();
+        }
+    }
+    if (dg_gpu_active)
+        gpu_frame(I_VideoBuffer);           // Doom's screen as the overlay, then kick, wait, flip
+    else
+#endif
     dg_video_frame(I_VideoBuffer);
     ov_send_us += micros() - us0;
     ov_frames++;
@@ -507,6 +581,23 @@ void DG_DrawFrame(void)
                           (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10),
                           (unsigned long)(stat_frames ? stat_dwords / stat_frames : 0), (unsigned long)s.frames,
                           (unsigned long)s.ready_timeouts);
+#ifdef DOOM_GPU
+            if (dg_gpu_active) {
+                static uint32_t f0;
+                static uint64_t d0;
+                uint32_t fr = gpu_stats.frames - f0;
+                Serial.printf("@GPUSTAT %lu push dwords a frame (last %lu: %lu ss, %lu quads, %lu polys, %lu sprites, "
+                              "%lu state), emit %lu us, wait %lu us, %lu resets\n",
+                              (unsigned long)(fr ? (gpu_stats.dwords_total - d0) / fr : 0),
+                              (unsigned long)gpu_stats.dwords, (unsigned long)gpu_stats.subsectors,
+                              (unsigned long)gpu_stats.quads, (unsigned long)gpu_stats.polys,
+                              (unsigned long)gpu_stats.sprites, (unsigned long)gpu_stats.state,
+                              (unsigned long)gpu_stats.emit_us, (unsigned long)gpu_stats.wait_us,
+                              (unsigned long)gpu_stats.resets);
+                f0 = gpu_stats.frames;
+                d0 = gpu_stats.dwords_total;
+            }
+#endif
         }
         stat_t0 = now;
         stat_frames = 0;

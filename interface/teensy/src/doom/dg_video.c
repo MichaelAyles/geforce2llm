@@ -23,10 +23,21 @@
 
 dg_video_stats_t dg_video_stats;
 int dg_video_mode = DOOM_VIDEO_MODE;
+uint32_t dg_video_tex_base;             // DG_VIDEO_TEXTURE: bus address of the 320x200 8-bit texture (pitch 320)
 
 static uint32_t last[SRC_H * SRC_DW] DG_RAM2;   // what the card shows, in Doom's 320x200 layout (dg_video_init clears it)
 static int send_all = 1;
 static uint32_t out[2 * SRC_DW];        // one run, pixels doubled
+
+static void load_palette(void);
+
+void dg_video_palette(void)
+{
+    if (dg_palette_changed) {
+        dg_palette_changed = 0;
+        load_palette();
+    }
+}
 
 static void load_palette(void)
 {
@@ -55,6 +66,12 @@ void dg_video_invalidate(void)
 static void send_run(int y, int x0, int x1, const uint32_t *src)
 {
     int n = x1 - x0;
+    if (dg_video_mode == DG_VIDEO_TEXTURE) {    // the GPU renderer's overlay texture: 1:1, pitch 320
+        j3_burst32(dg_video_tex_base + (uint32_t)y * SRC_W + 4 * x0, src + x0, n);
+        dg_video_stats.dwords += n;
+        dg_video_stats.runs++;
+        return;
+    }
     if (dg_video_mode == DG_VIDEO_1X) {
         uint32_t addr = DG_FB_BASE + (uint32_t)((DG_FB_HEIGHT - SRC_H) / 2 + y) * DG_FB_PITCH
                       + (DG_FB_PITCH - SRC_W) / 2 + 4 * x0;
