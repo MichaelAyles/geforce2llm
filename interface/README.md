@@ -22,6 +22,7 @@ host/
   say.py         write text into VGA text memory
   grab.py        one frame from the capture card to a PNG
 vbios/         the card's VBIOS dump, traces and saved state (gitignored: NVIDIA/MSI firmware)
+captures/      frames grabbed from the card's VGA output (first light, hello world)
 ```
 
 ## Use
@@ -60,6 +61,10 @@ python3 host/teensy.py bench 100000  # raw link throughput
 ```
 
 ## Road to "hello world"
+
+Done 2026-12-07: `post.py --teensy`, then `modes.py 12 --text "hello world"` (captures/2026-12-07-hello-world.png).
+The VGA-to-HDMI converter shows 640x480 at 60 Hz but not text mode's 720x400 at 70 Hz, so the text is drawn by
+the BIOS in mode 12h. The capture card restarts its HDMI link whenever a stream opens: grab.py waits 5 s.
 
 1. Config read of the vendor/device ID. Done: 0x011010DE (GeForce2 MX/MX 400, MSI MS-8816).
 2. Map BAR0 (registers) and BAR1 (framebuffer), enable memory and IO decode, read the PMC boot register.
