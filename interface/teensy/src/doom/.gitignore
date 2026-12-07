@@ -1,0 +1,4 @@
+# WADs are copyrighted (even the shareware doom1.wad) or large: never commit them. The firmware gets the WAD
+# from the SD card or over USB (host/doom_wad.py).
+*.wad
+*.WAD

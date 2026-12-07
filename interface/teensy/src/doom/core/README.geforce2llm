@@ -1,0 +1,32 @@
+Doom core for the Teensy 4.1 port (interface/teensy/src/doom)
+
+Source: doomgeneric by ozkl, https://github.com/ozkl/doomgeneric, commit e257a09527062bfb986b6e5e0780839b6cbd5b71
+(fetched 2026-12-07), directory doomgeneric/. doomgeneric is based on Chocolate Doom (Simon Howard and others) and
+the id Software DOOM source release; GPL-2.0, see LICENSE (the file from the doomgeneric repository). Every file
+keeps its copyright header.
+
+Copied: the files of doomgeneric's Makefile (SRC_DOOM) and all headers, minus the platform files
+(doomgeneric_*.c for X11, SDL, Win32, ...), the stdio WAD reader (w_file_stdc.c), the screen scalers (i_scale.c/.h)
+and sha1.c. Nothing else was added here: the platform is ../doomgeneric_teensy.cpp (Teensy) and
+../../../test/doom_host/host_main.c (PC test), with ../dg_video.c and ../wad_image.c shared by both.
+
+Changes (each marked "geforce2llm" in the code):
+  doomgeneric.c   no 32-bit DG_ScreenBuffer (it would be 1 MB): the 8-bit path only
+  i_video.c       8-bit only: I_VideoBuffer is a static 320x200 array (DTCM on the Teensy), I_FinishUpdate calls
+                  DG_DrawFrame, I_SetPalette fills dg_palette[] (8-bit RGB after gamma) and sets dg_palette_changed
+  i_input.c       no i_scale.h include
+  w_wad.h/.c      one memory-mapped WAD: lumpinfo[] is the WAD's directory in place (lumpinfo_t has the on-disk
+                  layout), W_CacheLumpNum returns a pointer into the mapped image, no lump cache, W_ReleaseLumpNum
+                  does nothing, 16-bit hash chains
+  w_file.c        the mapped image (dg_wad, dg_wad_size) instead of files
+  w_checksum.c    returns zeros (no network game; sha1.c not built)
+  d_iwad.c        D_FindIWAD returns the image in flash; the mission comes from its lumps (D_IdentifyVersion)
+  d_main.c        DOOM_NO_WIPE leaves out the screen melt (slow over the link, 128 KB of zone)
+  i_system.c      zone from the platform (DG_ZoneBase); I_Quit / I_Error end in DG_Exit; no zenity/GUI box
+  z_zone.h/.c     Z_AddRegion: a second region (RAM1 left over), behind a static block so free blocks never merge
+                  across the gap; Z_Stats and a count of non-purgeable bytes with its peak; Z_Init calls
+                  DG_ZoneExtra
+  info.c          states[] in flash on the Teensy (DG_FLASH_DATA, 27 KB of RAM saved)
+  g_game.c,       -fast / nightmare no longer halve the demons' tics in states[] (read-only now): p_mobj.c does it
+  p_mobj.c/.h     when a mobj enters one of those states (fast_sargs)
+  statdump.c      MAX_CAPTURES 1 (was 32: 6 KB of RAM for -statdump)

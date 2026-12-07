@@ -1,0 +1,3 @@
+# WADs and packed WAD images (doom_wad.py --pack) stay out of the repository
+*.wad
+*.WAD

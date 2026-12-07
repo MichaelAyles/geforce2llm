@@ -1,0 +1,7 @@
+build/
+doom_host
+out/
+.savegame/
+*.cfg
+*.wad
+*.WAD
