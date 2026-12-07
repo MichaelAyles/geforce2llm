@@ -733,3 +733,15 @@ are now measured by `measure_more.py`):
 | M18 | AB+CD with two constant colours that differ per channel ((r, r, 0, 0) and (0, 0, r, r)) | the embedding row-scale pass |
 | M19 | a texture read with **transposed texcoords** (u follows screen y), NEAREST, 2048 texels | rescale bytes stored as rows but read per pixel row |
 | M3b | `sum_sat`: general-stage sums beyond ±255 | every "sum" level of the trees assumes a clamp |
+
+---------------------------------------------------------------------------------------------------
+
+## 9. Minueza-32M-Chat on the card (December 2026)
+
+Plan D runs on the GeForce2 MX: `exec/compiler_mz.py` (passes), `exec/mz_calib.py` (calibration, current
+`sim/gpu_model.py`), `exec/verify_mz.py` (SimCard vs gpu_model, bit for bit), `exec/test_emit_mz.py` (the pieced
+resident stream through a fake NV11), `exec/run_mz.py` (card: `--check`, `--bisect POS`, tok/s), `host/mz_loop.py`
+(the always-on chat loop). Card token ids equal SimCard's, which equal gpu_model's; about 100 ms a token resident
+(~10 tok/s). The working set is at VRAM 0 with pitch 640 (scan out at start 0); everything not written is 128.
+The RMSNorm sum of squares in the simulator is now pixel-structured (`norm_px`), the only order the card can do at
+width 78. Measured: a RECT texture must be under 2048 rows high (lm_head tiles of 2044 rows).

@@ -310,14 +310,21 @@ class ResidentNv11Card(Nv11Card):
     SEG_BASE = nv11.PUSH_VRAM + 0x100000          # 0x900000 (nv11.py's test-render area, unused here)
     SEG_END = 0x00C00000                          # the working set starts here
 
-    def __init__(self, gpu, barrier="none", log=None):
+    def __init__(self, gpu, barrier="none", log=None, seg_base=None, seg_end=None):
         super().__init__(gpu, barrier, "resident", log)
+        if seg_base is not None:
+            self.SEG_BASE = seg_base
+        if seg_end is not None:
+            self.SEG_END = seg_end
         self.next_seg = self.SEG_BASE
 
-    def build(self, key, passes, env):
-        """lay out a segment: -> dict(start, words, patches=[(dword index, SlotWord)], ret index)"""
+    def build(self, key, passes, env, lead_barrier=False):
+        """lay out a segment: -> dict(start, words, patches=[(dword index, SlotWord)], ret index).
+        lead_barrier: start with REF_CNT (the barrier) -- for pieces entered after arbitrary other pieces"""
         self.em.reset_state()
         words, patches = [], []
+        if lead_barrier:
+            words += [(1 << 18) | (S << 13) | nv11.M_REF_CNT, self.em.ref_value()]
         for p in passes:
             for m, data in self.em.methods(p, env):
                 words.append((len(data) << 18) | (S << 13) | m)
@@ -354,6 +361,43 @@ class ResidentNv11Card(Nv11Card):
         g.fb_write(seg["start"] + 4 * seg["ret"], [back])
         g.sync()                                   # REF_CNT after the return point; kick; wait
         self.dwords = len(seg["patches"]) + 2
+
+
+class PiecedNv11Card(ResidentNv11Card):
+    """Resident pieces: a token is a chain of segments (e.g. compiler_mz's common pieces shared by every Tp and the
+    per-Tp attention pieces), each starting with a barrier and the full state, each ending with a JUMP to the next
+    one (patched only when the chain changes)."""
+
+    def run_pieces(self, pieces, env):
+        g = self.gpu
+        segs = [self.resident.get(k) or self.build(k, p, env, lead_barrier=True) for k, p in pieces]
+        n = 0
+        for seg in segs:
+            for i, sw in seg["patches"]:
+                v = sw.resolve(env)
+                if seg["words"][i] != v:
+                    g.fb_write(seg["start"] + 4 * i, [v])
+                    seg["words"][i] = v
+                    n += 1
+        for a, b in zip(segs, segs[1:]):
+            want = 0x20000000 | (b["start"] - nv11.PUSH_VRAM)
+            if a["words"][a["ret"]] != want:
+                g.fb_write(a["start"] + 4 * a["ret"], [want])
+                a["words"][a["ret"]] = want
+                n += 1
+        if g.cur + 8 > nv11.PUSH_SIZE // 4:
+            g._wrap()
+        g.pending.append(0x20000000 | (segs[0]["start"] - nv11.PUSH_VRAM))
+        g.cur += 1
+        last = segs[-1]
+        back = 0x20000000 | (4 * g.cur)
+        g.fb_write(last["start"] + 4 * last["ret"], [back])
+        last["words"][last["ret"]] = back
+        g.sync()
+        self.dwords = n + 2
+
+    def used(self):
+        return self.next_seg - self.SEG_BASE
 
 
 class DryCard:

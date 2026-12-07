@@ -63,6 +63,7 @@ class FakeGpu:
         # ring emulation (resident mode)
         self.pending, self.cur = [], nv11.SKIPS
         self.ring = {}
+        self.ref = 0
 
     # -- Nv11 API used by Nv11Card
     def fb_write(self, off, words):
@@ -92,9 +93,11 @@ class FakeGpu:
                 tgt = (w & 0x1FFFFFFC) + nv11.PUSH_VRAM
                 if base is None:                         # ring -> segment
                     ret_i = i + 1
-                    seg = self.card.read_bytes(tgt, 4 * 200000).view("<u4")
+                    seg = self.card.read_bytes(tgt, 4 * 300000).view("<u4")
                     stream, base, i = seg, tgt, 0
                     self._ret = (words, ret_i)
+                elif tgt - nv11.PUSH_VRAM >= nv11.PUSH_SIZE:     # segment -> segment (resident pieces)
+                    stream, base, i = self.card.read_bytes(tgt, 4 * 300000).view("<u4"), tgt, 0
                 else:                                    # segment -> back to the ring
                     stream, i = self._ret[0], self._ret[1]
                     base = None

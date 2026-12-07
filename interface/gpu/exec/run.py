@@ -48,7 +48,11 @@ class Runner:
         Tp = pow2(pos + 1)
         passes, _ = self.comp.compile(Tp)
         env = {"token": token, "pos": pos}
-        if self.key_by_tp:
+        if hasattr(self.comp, "token_uploads"):          # plan D: the host writes the embedding row
+            self.card.upload(self.comp.token_uploads(token))
+        if hasattr(self.card, "run_pieces") and hasattr(self.comp, "pieces"):
+            self.card.run_pieces(self.comp.pieces(Tp), env)
+        elif self.key_by_tp:
             self.card.run_all(passes, env, key=Tp)
         else:
             self.card.run_all(passes, env)

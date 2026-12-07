@@ -65,6 +65,37 @@ def nlev(w):
     return n
 
 
+def fold_px(cur):
+    """norm_px: one level of the pixel-structured tree on real values [..., n]: n/4 RGBA pixels
+    reduced pixel by pixel (odd widths pair with a zero pixel), then bytes (0, 2) and (1, 3),
+    then (0, 1) inside the last pixel"""
+    *lead, n = cur.shape
+    if n > 4:
+        p = cur.reshape(*lead, n // 4, 4)
+        p = np.swapaxes(p, -1, -2)
+        p = fold(p)
+        return np.swapaxes(p, -1, -2).reshape(*lead, -1)
+    return cur[..., :n // 2] + cur[..., n // 2:]
+
+
+def tree_px4(hw, vec, ops, fmt, log, name):
+    """norm_px: the reduction of an n-byte vector (n % 4 == 0) as the card does it: a pixel-
+    level tree over its n/4 RGBA pixels, each byte separately, then the two in-pixel levels
+    (bytes 0 op 2 and 1 op 3, then those two).  For a power-of-two n this is the same pairing
+    as the element-level tree."""
+    n = len(vec)
+    npx = n // 4
+    k = nlev(npx)
+    ch = tree(hw, vec.reshape(npx, 4).T.copy(), ops[:k], fmt, log, name, 1) if k else vec.reshape(4)
+    rest = ops[k:]
+    assert len(rest) == 2, (name, n, ops)
+    a = pass_pair(hw, ch[0:2], ch[2:4], rest[0], fmt)
+    log.add(name, "reduce", 1)
+    s = pass_pair(hw, a[0:1], a[1:2], rest[1], fmt)
+    log.add(name, "reduce", 1)
+    return s[0]
+
+
 def fold(cur):
     """one exact level of the reduction tree on real values (calibration)"""
     w = cur.shape[-1]
@@ -286,6 +317,9 @@ class GPUModel:
                     predicted
       odd_tree      reductions over any width (odd widths pair the last column with zero)
                     instead of padding to a power of two
+      norm_px       the RMSNorm sum of squares reduced pixel by pixel, then inside the last
+                    pixel (realisable on the card for any n % 4 == 0; the element-level odd
+                    tree would pair bytes across channels)
     """
 
     def __init__(self, cfg, w, cal, hw=None, opts=None):
@@ -293,7 +327,7 @@ class GPUModel:
         self.o = dict(margin=1.0, per_row=True, clip=1e-4, alpha=0.75, dot4=True, win=12.0,
                       head_units=True, score_expand=True, odd_tree=True,
                       w4=(), rope_swizzle=True, rms_dual=False,
-                      headroom=1.0, snap_rows=True, bias_cal=True)
+                      headroom=1.0, snap_rows=True, bias_cal=True, norm_px=True)
         self.o.update(opts or {})
         self.log = G.PassLog()
         self.plans, self.luts, self.consts = {}, {}, {}
@@ -674,11 +708,12 @@ class GPUModel:
         r = x.reg(hw)
         p = self.plan(name + ".sumsq")
         npad = n if self.o["odd_tree"] else pow2(n)
+        px4 = self.o["norm_px"] and npad % 4 == 0 and npad >= 4
         if self.calib_mode:
             Pp = np.concatenate([r * r / O, np.zeros(npad - n)])[None, :]
             lev, cur = [], Pp
             while cur.shape[-1] > 1:
-                cur = fold(cur)
+                cur = fold_px(cur) if px4 else fold(cur)
                 lev.append(cur)
             p.observe(Pp, lev)
             ms = float(np.sum(x.value(hw) ** 2) / n)
@@ -690,7 +725,7 @@ class GPUModel:
         sq = np.zeros(npad, np.uint8)
         sq[:n] = pass_mul(hw, r, r, g, "U8")
         log.add(name, "square", (n + 3) // 4)
-        s = tree(hw, sq[None, :], ops, "U8", log, name, 1)[0]
+        s = tree_px4(hw, sq, ops, "U8", log, name) if px4 else tree(hw, sq[None, :], ops, "U8", log, name, 1)[0]
         unit_s = O * x.unit ** 2 / g * 2 ** ops.count("avg")   # sum of x^2 per step of s
         # second, fine range: squares at the largest gain, all-exact sums.  Squares are >= 0,
         # so the sum is either exact or saturated at 255 (any clipped partial saturates every

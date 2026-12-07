@@ -69,12 +69,14 @@ class Img:
     y: int
     w: int
     h: int
+    base: int = WS_BASE
+    pitch: int = WS_PITCH
 
     def off(self, px=0, row=0):
-        return WS_BASE + (self.y + row) * WS_PITCH + 4 * (self.x + px)
+        return self.base + (self.y + row) * self.pitch + 4 * (self.x + px)
 
     def sub(self, name, dx, dy, w, h):
-        return Img(name, self.x + dx, self.y + dy, w, h)
+        return Img(name, self.x + dx, self.y + dy, w, h, self.base, self.pitch)
 
 
 class Shelf:
@@ -82,21 +84,22 @@ class Shelf:
     128-byte aligned (TEX_OFFSET must be: measured, texalign.py); the pitch 640 = 5 x 128 keeps every row of a
     surface aligned too."""
 
-    def __init__(self):
+    def __init__(self, base=WS_BASE, pitch=WS_PITCH, max_rows=WS_ROWS):
         self.y = 0
         self.rows = 0
         self.x = 0
         self.items = []
+        self.base, self.pitch, self.max_rows = base, pitch, max_rows
 
     def alloc(self, name, wpx, h):
         wal = (wpx + 31) // 32 * 32
-        if self.x + wal > WS_PITCH // 4 or h > self.rows and self.x > 0:
+        if self.x + wal > self.pitch // 4 or h > self.rows and self.x > 0:
             self.y += self.rows
             self.x, self.rows = 0, 0
-        img = Img(name, self.x, self.y, wpx, h)
+        img = Img(name, self.x, self.y, wpx, h, self.base, self.pitch)
         self.x += wal
         self.rows = max(self.rows, h)
-        assert self.y + self.rows <= WS_ROWS, f"working set full at {name}"
+        assert self.y + self.rows <= self.max_rows, f"working set full at {name}"
         self.items.append(img)
         return img
 
@@ -282,11 +285,15 @@ class Compiler:
         self.gm, self.cfg, self.hw = gm, cfg, gm.hw
         c = cfg
         assert c.head_size == 8 and c.kv_dim == 32 and c.dim % 4 == 0, "layout written for stories260K"
+        self.RT, self.RT8, self.TEX = RT_WS, RT_WS8, TEX_WS
         self.mem = ConstMem()
         self.ws = Shelf()
         self._layout()
         self._constants()
         self.programs = {}
+
+    def ws_addr(self, x, y):
+        return self.ws.base + y * self.ws.pitch + 4 * x
 
     # ---- layout ---------------------------------------------------------------------------------------------
     def _layout(self):
@@ -369,8 +376,8 @@ class Compiler:
         return self.vecs[k]
 
     # ---- pass emission helpers ----------------------------------------------------------------------------------
-    def emit(self, name, prog, quads, tex=(None, None), target=RT_WS, blend="off", mask=0xF, alpha_test=None):
-        self.out.append(Pass(name, target, prog, quads, tex, blend, mask, alpha_test))
+    def emit(self, name, prog, quads, tex=(None, None), target=None, blend="off", mask=0xF, alpha_test=None):
+        self.out.append(Pass(name, target or self.RT, prog, quads, tex, blend, mask, alpha_test))
 
     @staticmethod
     def idx8(addr, n, pal):
@@ -402,7 +409,7 @@ class Compiler:
                 ms.append(Map(s0=sx + 0.5, sx=0, t0=sy + 0.5, ty=0) if bcast
                           else Map(s0=sx + pa, t0=sy + 0.5, ty=0))
             quads.append(Quad(out.x + pa, out.y, out.x + pb, out.y + 1, ms[0], ms[1]))
-        self.emit(name, prog, quads, tex or (TEX_WS if t0 else None, TEX_WS if t1 else None))
+        self.emit(name, prog, quads, tex or (self.TEX if t0 else None, self.TEX if t1 else None))
 
     @staticmethod
     def src(img, bcast=False):
@@ -423,7 +430,7 @@ class Compiler:
                 assert k * hw_ + hw_ <= dst.w and h <= dst.h, (name, dst, w, h, len(lanes))
                 quads.append(Quad(dx, dy, dx + hw_, dy + h, Map(s0=x, t0=y), Map(s0=x + hw_, t0=y)))
                 new.append((dx, dy))
-            self.emit(f"{name} reduce {op}", prog_pair(op, fmt), quads, (TEX_WS, TEX_WS))
+            self.emit(f"{name} reduce {op}", prog_pair(op, fmt), quads, (self.TEX, self.TEX))
             lanes, w = new, hw_
         return lanes, w
 
@@ -436,13 +443,13 @@ class Compiler:
             return col
         if len(ops) == 2:
             quad = [Quad(q[0], q[1], q[0] + 1, q[1] + rows, Map(s0=x, t0=y))]
-            self.emit(f"{name} finish {ops[0]} B,R", prog_dot3_pair(ops[0], fmt, (0, 2)), quad, (TEX_WS, None),
+            self.emit(f"{name} finish {ops[0]} B,R", prog_dot3_pair(ops[0], fmt, (0, 2)), quad, (self.TEX, None),
                       mask=0x1)
-            self.emit(f"{name} finish {ops[0]} G,A", prog_ga_pair(ops[0], fmt), quad, (TEX_WS, None), mask=0x2)
+            self.emit(f"{name} finish {ops[0]} G,A", prog_ga_pair(ops[0], fmt), quad, (self.TEX, None), mask=0x2)
             x, y = q
         assert len(ops) >= 1
         quad = [Quad(r[0], r[1], r[0] + 1, r[1] + rows, Map(s0=x, t0=y))]
-        self.emit(f"{name} finish {ops[-1]} B,G", prog_dot3_pair(ops[-1], fmt, (0, 1)), quad, (TEX_WS, None))
+        self.emit(f"{name} finish {ops[-1]} B,G", prog_dot3_pair(ops[-1], fmt, (0, 1)), quad, (self.TEX, None))
         return r
 
     def finish_max(self, name, col, rows, valid, r):
@@ -450,18 +457,18 @@ class Compiler:
         x, y = col
         quad = [Quad(r[0], r[1], r[0] + 1, r[1] + rows, Map(s0=x, t0=y))]
         for c in range(valid):
-            self.emit(f"{name} max byte {c}", prog_select(c), quad, (TEX_WS, None), blend="off" if c == 0 else "max")
+            self.emit(f"{name} max byte {c}", prog_select(c), quad, (self.TEX, None), blend="off" if c == 0 else "max")
         return r
 
     def max_tree(self, name, src: Img, w, rows, work: Img, valid, r):
         """max over each row of src (w pixels, all bytes; `valid` bytes when w == 1): copy, in-place halving with
         MAX blending, then the in-pixel max."""
         self.emit(f"{name} copy", prog_copy(), [Quad(work.x, work.y, work.x + w, work.y + rows,
-                                                     Map(s0=src.x, t0=src.y))], (TEX_WS, None))
+                                                     Map(s0=src.x, t0=src.y))], (self.TEX, None))
         while w > 1:
             h = w // 2
             self.emit(f"{name} max", prog_copy(), [Quad(work.x, work.y, work.x + h, work.y + rows,
-                                                        Map(s0=work.x + h, t0=work.y))], (TEX_WS, None), blend="max")
+                                                        Map(s0=work.x + h, t0=work.y))], (self.TEX, None), blend="max")
             w = h
         return self.finish_max(name, (work.x, work.y), rows, valid, r)
 
@@ -487,7 +494,7 @@ class Compiler:
                 continue
             q = Quad(P0.x, P0.y, P0.x + W, P0.y + hk,
                      Map(s0=0, t0=k - 1.5, ty=4), Map(s0=x.x, t0=x.y + 0.5, ty=0))
-            self.emit(f"{name} product dot4 byte {k}", prog, [q], (wt, TEX_WS), mask=1 << k)
+            self.emit(f"{name} product dot4 byte {k}", prog, [q], (wt, self.TEX), mask=1 << k)
         lanes, w = self.tree_px(name, [(P0.x, P0.y)], W, rows_px, ops, "S8", (P1, P0))
         col = lanes[0]
         # rescale (gpu_model.dot, non-calibration branch)
@@ -502,7 +509,7 @@ class Compiler:
         prog = prog_mul(T0.m("hb"), T1, Gn, "S8", off)
         q = Quad(out.x, out.y, out.x + rows_px, out.y + 1,
                  Map(s0=col[0] + 0.5, sx=0, t0=col[1], tx=1, ty=0), Map(s0=0, t0=0.5, ty=0))
-        self.emit(f"{name} rescale", prog, [q], (TEX_WS, cbt))
+        self.emit(f"{name} rescale", prog, [q], (self.TEX, cbt))
         return Vec(out, rows, out_unit, "S8")
 
     # ---- norms --------------------------------------------------------------------------------------------------
@@ -515,7 +522,7 @@ class Compiler:
         t = self.const_vec(f"smooth.{name}", GM.byte_near(c))
         q = Quad(out.x, out.y, out.x + self.px(x.n), out.y + 1, Map(s0=x.x, t0=x.y + 0.5, ty=0),
                  Map(s0=0, t0=0.5, ty=0))
-        self.emit(f"{name} x*s", prog_mul(T0.m("hb"), T1, g, "S8"), [q], (TEX_WS, t))
+        self.emit(f"{name} x*s", prog_mul(T0.m("hb"), T1, g, "S8"), [q], (self.TEX, t))
         return Vec(out, x.n, out_unit)
 
     def rmsnorm(self, name, x: Vec, xs: Vec, out_unit, out: Img):
@@ -525,7 +532,7 @@ class Compiler:
         g, ops = gm.plan(name + ".sumsq").get(npad)
         sq = self.v["sq"]
         q = Quad(sq.x, sq.y, sq.x + self.px(n), sq.y + 1, Map(s0=x.x, t0=x.y + 0.5, ty=0))
-        self.emit(f"{name} square", prog_mul(T0.m("hb"), T0.m("hb"), g, "U8"), [q], (TEX_WS, None))
+        self.emit(f"{name} square", prog_mul(T0.m("hb"), T0.m("hb"), g, "U8"), [q], (self.TEX, None))
         pl = log2i(npad // 4) if npad >= 4 else 0
         ra = self.v["rq"]
         bufA = Img("rA", ra.x, ra.y, 8, 1)
@@ -535,10 +542,10 @@ class Compiler:
         s = self.finish(name, lanes[0], 1, ops[pl:], "U8", (rr.x + 1, rr.y), (rr.x, rr.y))
         lut, Gn = gm.luts[name + ".lut"]
         pal = self.pal(name, lut)
-        sbyte = self.idx8(WS_BASE + s[1] * WS_PITCH + 4 * s[0], 1, pal)
+        sbyte = self.idx8(self.ws_addr(*s), 1, pal)
         q = Quad(out.x, out.y, out.x + self.px(n), out.y + 1, Map(s0=xs.x, t0=xs.y + 0.5, ty=0),
                  Map(s0=0.5, sx=0, t0=0.5, ty=0))
-        self.emit(f"{name} normalise (rsqrt palette)", prog_mul(T0.m("hb"), T1, Gn, "S8"), [q], (TEX_WS, sbyte))
+        self.emit(f"{name} normalise (rsqrt palette)", prog_mul(T0.m("hb"), T1, Gn, "S8"), [q], (self.TEX, sbyte))
         return Vec(out, n, out_unit)
 
     def norm_block(self, name, x, s_key, x_site, out_site):
@@ -558,7 +565,7 @@ class Compiler:
                 g = gg
         q = Quad(out.x, out.y, out.x + self.px(a.n), out.y + 1, Map(s0=a.x, t0=a.y + 0.5, ty=0),
                  Map(s0=0, t0=0.5, ty=0))
-        self.emit(f"{name} mul", prog_mul(T0.m("hb"), T1.m("ex"), g, "S8"), [q], (TEX_WS, btex))
+        self.emit(f"{name} mul", prog_mul(T0.m("hb"), T1.m("ex"), g, "S8"), [q], (self.TEX, btex))
         return Vec(out, a.n, base / g)
 
     def add(self, name, a: Vec, b: Vec, target_unit, out: Img):
@@ -709,12 +716,12 @@ class Compiler:
             quads.append(Quad(A.x + hs * h, A.y, A.x + hs * h + hs, A.y + Tpx,
                               Map(s0=self.K.x + l * c.kv_dim + hs * g, t0=self.K.y),
                               Map(s0=hs * h, t0=0.5, ty=0)))
-        self.emit(P + "scores product", prog_mul(T0.m("hb"), T1.m("hb"), g_s, "S8"), quads, (TEX_WS, qin))
+        self.emit(P + "scores product", prog_mul(T0.m("hb"), T1.m("hb"), g_s, "S8"), quads, (self.TEX, qin))
         lanes, w = self.tree_px(P + "scores", [(A.x + hs * h, A.y) for h in range(H)], hs, Tpx, ops_s, "S8",
                                 (B, A.sub("SA2", 96, 0, 32, Tpx)))
         # scores rows start as the mask (MIN blending keeps 0 on keys >= T, as gpu_model's padding)
         self.emit(P + "scores pre-mask", prog_copy(), [Quad(SC.x, SC.y, SC.x + Tpx, SC.y + H,
-                                                            Map(s0=mk.x, t0=mk.y + 0.5, ty=0))], (TEX_WS, None))
+                                                            Map(s0=mk.x, t0=mk.y + 0.5, ty=0))], (self.TEX, None))
         su_h, nav = [], ops_s.count("avg")
         for h in range(H):
             hi, lo = gm.cal["win"][(l, h)]
@@ -739,7 +746,7 @@ class Compiler:
             x0, y0 = lanes[h]
             self.emit(P + f"scores rescale h{h}", prog,
                       [Quad(SC.x, SC.y + h, SC.x + Tpx, SC.y + h + 1, Map(s0=x0 + 0.5, sx=0, t0=y0, tx=1, ty=0))],
-                      (TEX_WS, None), blend="min")
+                      (self.TEX, None), blend="min")
         # ---- softmax (all heads per pass, except where the palette is per head)
         valid = min(Tp, 4)
         mcol = (COLS.x + 1, COLS.y)
@@ -747,13 +754,13 @@ class Compiler:
         self.emit(P + "softmax d = m - s", Programme(sum2(T0.m("hb"), ONE, T1.m("hbneg"), ONE),
                                                      sum2(T0.m("hb").A(), ONE, T1.m("hbneg").A(), ONE)),
                   [Quad(D.x, D.y, D.x + Tpx, D.y + H, Map(s0=mcol[0] + 0.5, sx=0, t0=mcol[1]),
-                        Map(s0=SC.x, t0=SC.y))], (TEX_WS, TEX_WS))
+                        Map(s0=SC.x, t0=SC.y))], (self.TEX, self.TEX))
         mk8 = self.idx8(mk.off(), Tp, self.pal_id)
         for h in range(H):
             pe = self.pal(("exp", l, h), gm._lut_exp(su_h[h]))
             self.emit(P + f"softmax exp h{h}", Programme(prod(T0, T1), prod(T0.A(), T1.A())),
                       [Quad(4 * E.x, E.y + h, 4 * E.x + Tp, E.y + h + 1, Map(t0=0.5, ty=0), Map(t0=0.5, ty=0))],
-                      (self.idx8(D.off(0, h), Tp, pe), mk8), target=RT_WS8)
+                      (self.idx8(D.off(0, h), Tp, pe), mk8), target=self.RT8)
         pl = max(Lv - 2, 0)
         cols = {}
         for kind, op, bufs, rc in (("sum", "sum", (self.SB, self.SA), (COLS.x, COLS.y)),
@@ -769,17 +776,17 @@ class Compiler:
             av = cols["avg"]
             q1 = [Quad(lse[0], lse[1] + h, lse[0] + 1, lse[1] + h + 1, Map(t0=0.5, ty=0))]
             self.emit(P + f"softmax lse h{h}", prog_copy(), q1,
-                      (self.idx8(WS_BASE + (ex[1] + h) * 640 + 4 * ex[0], 1, p0), None))
+                      (self.idx8(self.ws_addr(ex[0], ex[1] + h), 1, p0), None))
             self.emit(P + f"softmax lse h{h} (avg)", prog_copy(), q1,
-                      (self.idx8(WS_BASE + (av[1] + h) * 640 + 4 * av[0], 1, pN), None), blend="max")
+                      (self.idx8(self.ws_addr(av[0], av[1] + h), 1, pN), None), blend="max")
         self.emit(P + "softmax d + lse", prog_pair("sum", "U8"),
                   [Quad(E.x, E.y, E.x + Tpx, E.y + H, Map(s0=D.x, t0=D.y), Map(s0=lse[0] + 0.5, sx=0, t0=lse[1]))],
-                  (TEX_WS, TEX_WS))
+                  (self.TEX, self.TEX))
         for h in range(H):
             pe = self.pal(("exp", l, h), gm._lut_exp(su_h[h]))
             self.emit(P + f"softmax p h{h}", Programme(prod(T0, T1), prod(T0.A(), T1.A())),
                       [Quad(4 * SC.x, SC.y + h, 4 * SC.x + Tp, SC.y + h + 1, Map(t0=0.5, ty=0), Map(t0=0.5, ty=0))],
-                      (self.idx8(E.off(0, h), Tp, pe), mk8), target=RT_WS8)
+                      (self.idx8(E.off(0, h), Tp, pe), mk8), target=self.RT8)
         self.site(P + "att_p", None, None, ("att_p", SC, H))
         # ---- p . V: product (a quad per head), reduction over keys, rescale (one pass: constants are shared)
         g_v, ops_v = gm.plan(P + "pv").get(Tp)
@@ -791,7 +798,7 @@ class Compiler:
             quads.append(Quad(PV.x, PV.y + hs * h, PV.x + Tpx, PV.y + hs * h + hs,
                               Map(s0=self.V.x, t0=self.V.y + l * c.kv_dim + hs * g),
                               Map(s0=SC.x, t0=SC.y + h + 0.5, ty=0)))
-        self.emit(P + "pv product", prog_mul(T0.m("hb"), T1, g_v, "S8"), quads, (TEX_WS, TEX_WS))
+        self.emit(P + "pv product", prog_mul(T0.m("hb"), T1, g_v, "S8"), quads, (self.TEX, self.TEX))
         lanes, w = self.tree_px(P + "pv", [(PV.x, PV.y)], Tpx, H * hs, ops_v[:pl], "S8", (PB, PV))
         col = self.finish(P + "pv", lanes[0], H * hs, ops_v[pl:], "S8", (150, PV.y), (151, PV.y))
         rows = hs
@@ -807,7 +814,7 @@ class Compiler:
         prog = prog_mul(T0.m("hb"), C0, Gn, "S8", offr, c0=splat(scalar(cb)))
         self.emit(P + "pv rescale", prog, [Quad(4 * att.x, att.y, 4 * att.x + H * hs, att.y + 1,
                                                 Map(s0=col[0] + 0.5, sx=0, t0=col[1], tx=1, ty=0))],
-                  (TEX_WS, None), target=RT_WS8)
+                  (self.TEX, None), target=self.RT8)
         return Vec(att, H * hs, out_unit)
 
     def swiglu(self, name, h1: Vec, h3: Vec, out_unit, out: Img):
@@ -816,7 +823,7 @@ class Compiler:
         pal = self.pal((name, "silu"), lut)
         self.emit(f"{name} silu(palette)*h3", prog_mul(T0.m("ex"), T1.m("hb"), g, "S8"),
                   [Quad(4 * out.x, out.y, 4 * out.x + h1.n, out.y + 1, Map(t0=0.5, ty=0), Map(t0=0.5, ty=0))],
-                  (self.idx8(h1.addr, h1.n, pal), self.idx8(h3.addr, h3.n, self.pal_id)), target=RT_WS8)
+                  (self.idx8(h1.addr, h1.n, pal), self.idx8(h3.addr, h3.n, self.pal_id)), target=self.RT8)
         return Vec(out, h1.n, out_unit)
 
     def argmax(self, lg: Vec):
@@ -831,7 +838,7 @@ class Compiler:
         self.emit("argmax equal", Programme(sum2(T0, ONE, T1, NEG_ONE), sum2(T0.A(), ONE, T1.A(), NEG_ONE),
                                             sum2(S0s, ONE, ONE, ONE), sum2(S0s.A(), ONE, ONE, ONE)),
                   [Quad(eq.x, eq.y, eq.x + self.px(nv), eq.y + 1, Map(s0=lg.x, t0=lg.y + 0.5, ty=0),
-                        Map(s0=top[0] + 0.5, sx=0, t0=top[1] + 0.5, ty=0))], (TEX_WS, TEX_WS))
+                        Map(s0=top[0] + 0.5, sx=0, t0=top[1] + 0.5, ty=0))], (self.TEX, self.TEX))
         # two painter levels: later quads overwrite earlier ones, drawn from the highest index down, alpha test
         # EQUAL 255 keeps only equal entries: each group keeps its lowest matching index
         r1, res = V["res1"], V["res"]
@@ -849,7 +856,7 @@ class Compiler:
                   alpha_test=(0x202, 255))
         quads = [Quad(res.x, res.y, res.x + 1, res.y + 1, Map(s0=r1.x + g_ + 0.5, t0=r1.y + 0.5, sx=0, ty=0))
                  for g_ in reversed(range(ng))]
-        self.emit("argmax result", prog_copy(), quads, (TEX_WS, None), alpha_test=(0x202, 255))
+        self.emit("argmax result", prog_copy(), quads, (self.TEX, None), alpha_test=(0x202, 255))
         self.result_addr = res.off()
 
     # ---- load time ------------------------------------------------------------------------------------------
