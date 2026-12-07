@@ -1,6 +1,7 @@
 // Teensy 4.1 bridge between the PC (USB serial, 480 Mbit/s) and the FPGA's J3 link (interface/fpga/teensy_link.v).
 //
-// Wiring (hw/placement page, "Teensy 4.1 cable"; 100 ohm in series in each signal wire, GND to J3.9 and J3.10):
+// Wiring (hw/placement page, "Teensy 4.1 cable"; GND to J3.9 and J3.10). 100 ohm series resistors are recommended;
+// without them the drivers are set weak and slow (enable_pins), which does most of the same job:
 //   pin 19 D0  pin 18 D1  pin 14 D2  pin 15 D3   (GPIO6 bits 16-19: one store puts a nibble out)
 //   pin 40 DIR (bit 20)   pin 41 READY (bit 21, input)   pin 17 CLK (bit 22)   pin 16 VALID (bit 23)
 //
@@ -9,7 +10,8 @@
 //
 // PC protocol (host/teensy.py). Every command starts with one byte; numbers are little-endian.
 //   'I'                 -> 'I' + 31-byte ident string (NUL padded) + u32 GPIO6 masks check (0 = pins as expected)
-//   'E' u8 on           -> 'E' u8 READY level        drive the link (DIR high, CLK low) or release every pin
+//   'E' u8 on           -> 'E' u8 bit0 READY, bit1 driving   drive the link (released again at once if READY does
+//                                                not come up: FPGA unpowered or not running the link) or release
 //   'D' u16 cycles      -> 'D'                       CPU cycles (600 MHz) between nibble stores, default 40
 //   'F' u16 n, n x 11 bytes                          frames to the FPGA (no reply; errors are counted, see 'S')
 //   'R' u16 n           -> 'R' u16 got, got x 6 bytes   read n responses (stops early on a 50 ms timeout)
@@ -56,6 +58,10 @@ static void enable_pins() {
     for (int i = 0; i < 4; i++) pinMode(PIN_D[i], OUTPUT);
     pinMode(PIN_DIR, OUTPUT); pinMode(PIN_CLK, OUTPUT); pinMode(PIN_VALID, OUTPUT);
     pinMode(PIN_READY, INPUT);
+    // gentle drivers in place of the series resistors: DSE 2 (~75 ohm output impedance at 3.3 V, about the
+    // cable's impedance, so the driver source-terminates the line), low speed, slow slew
+    static const uint8_t outs[] = {19, 18, 14, 15, 40, 17, 16};
+    for (uint8_t p : outs) *portControlRegister(p) = IOMUXC_PAD_DSE(2) | IOMUXC_PAD_SPEED(0);
     enabled = true;
 }
 
@@ -136,9 +142,14 @@ void loop() {
     }
     case 'E': {
         uint8_t on = 0; Serial.readBytes((char *)&on, 1);
-        if (on && !check_pins()) enable_pins(); else release_pins();
-        delayMicroseconds(5);
-        Serial.write('E'); Serial.write(ready() ? 1 : 0);
+        // interlock: a powered FPGA running the link holds READY high in write mode (room for frames). If it is
+        // not up within 20 us (FPGA unpowered, other design, cable off), let go again at once.
+        if (on && !check_pins()) {
+            enable_pins();
+            delayMicroseconds(20);
+            if (!ready()) release_pins();
+        } else release_pins();
+        Serial.write('E'); Serial.write((ready() ? 1 : 0) | (enabled ? 2 : 0));
         break;
     }
     case 'D':

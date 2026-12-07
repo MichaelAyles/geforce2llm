@@ -48,7 +48,20 @@ class TeensyLink:
         if not port:
             sys.exit("Teensy not found (USB 16C0:0483): is it plugged in and running teensy/ firmware?")
         self.s = serial.Serial(port, timeout=2)
-        self.s.reset_input_buffer()
+        self.sync()
+
+    def sync(self):
+        """Right after the Teensy (re)enumerates, the first command can be lost: ask for the ident until it answers."""
+        self.s.timeout = 0.3
+        for _ in range(10):
+            self.s.reset_input_buffer()
+            self.s.write(b"I")
+            r = self.s.read(36)
+            if len(r) == 36 and r[:1] == b"I":
+                break
+        else:
+            sys.exit("Teensy: no answer to ident (wrong firmware?)")
+        self.s.timeout = 2
 
     def _rx(self, n):
         b = self.s.read(n)
@@ -203,8 +216,11 @@ def main():
             name, bad = t.ident()
             print(f"{name}; pins {'as expected' if not bad else f'MISMATCH mask 0x{bad:02X}'}")
         elif cmd in ("enable", "disable"):
-            rdy = t.enable(cmd == "enable")
-            print(f"link {'driven' if cmd == 'enable' else 'released'}; READY reads {rdy}")
+            r = t.enable(cmd == "enable")
+            if cmd == "enable" and not r & 2:
+                sys.exit("not enabled: READY did not come up, so the pins were released again "
+                         "(is the Nano powered and running build 5 or later? agp.py status)")
+            print(f"link {'driven' if r & 2 else 'released'}; READY reads {r & 1}")
         elif cmd == "stats":
             print(t.stats())
         elif cmd == "ping":
