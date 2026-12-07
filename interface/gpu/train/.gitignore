@@ -1,0 +1,12 @@
+# datasets, checkpoints and exported models live in the scratchpad, never here
+*.bin
+*.pt
+*.model
+*.vocab
+*.npy
+*.parquet
+*.jsonl
+data/
+out/
+venv/
+__pycache__/
