@@ -41,7 +41,8 @@ module teensy_link (
     // status (lclk domain; display only)
     output reg  [15:0] n_ok = 0,
     output reg  [15:0] n_bad = 0,
-    output reg         ovf = 1'b0
+    output reg         ovf = 1'b0,
+    output wire [7:0]  pins          // {READY, DIR, VALID, CLK, D[3:0]} as seen here (wiring test)
 );
     // ------------------------------------------------------------ synchronise: {dir, valid, clk, d}
     reg [6:0] s1 = 0, s2 = 0, s3 = 0, s4 = 0;
@@ -56,6 +57,7 @@ module teensy_link (
     reg        rm_q   = 1'b0;
     wire       wmode  = dir & s3[6];     // stable high for two samples
     wire       rmode  = !dir & !s3[6];
+    assign pins = {ready_out, s2[6:0]};
 
     // ------------------------------------------------------------ write mode: frame assembly
     reg  [87:0] fr = 0;

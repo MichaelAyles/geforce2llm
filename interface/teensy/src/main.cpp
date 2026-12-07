@@ -12,9 +12,10 @@
 //   'I'                 -> 'I' + 31-byte ident string (NUL padded) + u32 GPIO6 masks check (0 = pins as expected)
 //   'E' u8 on           -> 'E' u8 bit0 READY, bit1 driving   drive the link (released again at once if READY does
 //                                                not come up: FPGA unpowered or not running the link) or release
-//   'D' u16 cycles      -> 'D'                       CPU cycles (600 MHz) between nibble stores, default 40
+//   'D' u16 cycles      -> 'D'                       CPU cycles (600 MHz) between nibble stores, default 16
 //   'F' u16 n, n x 11 bytes                          frames to the FPGA (no reply; errors are counted, see 'S')
 //   'R' u16 n           -> 'R' u16 got, got x 6 bytes   read n responses (stops early on a 50 ms timeout)
+//   'P' u8 levels, u8 mask -> 'P' u8 pins        wiring test (host/teensy.py wiretest)
 //   'S'                 -> 'S' u32 frames, u32 ready timeouts, u32 response timeouts, u8 enabled, u8 READY, u16 delay
 #include <Arduino.h>
 
@@ -25,7 +26,7 @@ static const uint32_t B_OUT = B_D | B_DIR | B_CLK | B_VALID;
 
 static uint32_t others;          // GPIO6 bits that are not ours, kept as they were
 static uint32_t clk_lvl = 0;     // B_CLK or 0
-static uint32_t delay_cyc = 40;
+static uint32_t delay_cyc = 16;   // 0 rejected frames down to 8 (2026-12-07); 16 keeps a margin
 static bool enabled = false;
 static uint32_t n_frames = 0, n_ready_to = 0, n_resp_to = 0;
 static uint8_t buf[11 * 256];
@@ -150,6 +151,29 @@ void loop() {
             if (!ready()) release_pins();
         } else release_pins();
         Serial.write('E'); Serial.write((ready() ? 1 : 0) | (enabled ? 2 : 0));
+        break;
+    }
+    case 'P': {
+        // wiring test: u8 levels {VALID, CLK, DIR, D3..D0} (bits 6..0), u8 drive mask (same bits); drives those
+        // pins (D only while DIR is driven high and READY confirms it, so never against the FPGA), keeps driving until the next 'P' or
+        // 'E', and answers with GPIO6 bits 16-23 as read back: {VALID, CLK, READY, DIR, D3..D0}
+        uint8_t a[2]; Serial.readBytes((char *)a, 2);
+        uint8_t lv = a[0], dm = a[1];
+        if (!(dm & 0x10) || !(lv & 0x10)) dm &= ~0x0F;           // DIR not driven high: leave D alone
+        uint32_t v = others | ((lv & 0x0F) << 16) | ((lv & 0x10) ? B_DIR : 0) | ((lv & 0x20) ? B_CLK : 0) |
+                     ((lv & 0x40) ? B_VALID : 0);
+        uint32_t m = ((dm & 0x0F) << 16) | ((dm & 0x10) ? B_DIR : 0) | ((dm & 0x20) ? B_CLK : 0) | ((dm & 0x40) ? B_VALID : 0);
+        if (!enabled) others = GPIO6_DR & ~B_OUT;
+        static const uint8_t outs[] = {19, 18, 14, 15, 40, 17, 16};
+        for (uint8_t p : outs) *portControlRegister(p) = IOMUXC_PAD_DSE(2) | IOMUXC_PAD_SPEED(0);
+        GPIO6_DR = (GPIO6_DR & ~B_OUT) | (v & B_OUT);
+        // everything but D first; D only once READY says the FPGA has seen DIR high and let go of D
+        GPIO6_GDIR = (GPIO6_GDIR & ~B_OUT) | (m & ~B_D);
+        delayMicroseconds(5);
+        if ((m & B_D) && ready()) GPIO6_GDIR |= m & B_D;
+        enabled = false;                                         // 'F'/'R' need a proper 'E' 1 first
+        delayMicroseconds(5);
+        Serial.write('P'); Serial.write((uint8_t)((GPIO6_PSR >> 16) & 0xFF));
         break;
     }
     case 'D':

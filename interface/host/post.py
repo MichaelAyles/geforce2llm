@@ -355,6 +355,8 @@ def main():
     ap.add_argument("--hello", action="store_true")
     ap.add_argument("--resume", action="store_true",
                     help="skip the POST: reload the memory image saved after the last one (the card must still be POSTed)")
+    ap.add_argument("--teensy", action="store_true",
+                    help="run the card's accesses over the Teensy link (setup still goes over JTAG)")
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
     rom = Path(a.rom).read_bytes()
@@ -368,6 +370,15 @@ def main():
             print("BARs already mapped")
         else:
             agp.setup(card)
+        if a.teensy:
+            import teensy
+            link.close()
+            tl = teensy.TeensyLink()
+            link = tl
+            if not tl.enable(True) & 2:
+                sys.exit("Teensy link would not enable (READY not up): teensy.py wiretest")
+            card = teensy.TeensyAgp(tl)
+            print("accesses go over the Teensy link")
         trace = open(a.trace, "a" if a.resume else "w")
         m = Machine(card, rom, trace, a.verbose)
         snap = HERE / "vbios/state_after_post.bin"

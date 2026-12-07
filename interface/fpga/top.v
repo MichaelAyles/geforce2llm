@@ -19,6 +19,7 @@
 //     [199:128] the last streamed record the executor ran
 //     [215:200] Teensy frames accepted  [231:216] Teensy frames rejected  [239:232] response sequence
 //     [240] Teensy record FIFO overflowed (sticky)  [241] Teensy record FIFO empty
+//     [249:242] J3 as the link sees it: {READY out, DIR, VALID, CLK, D[3:0]} (wiring test, host/teensy.py wiretest)
 //
 // Teensy link (teensy_link.v) on J3 / DBG0-7: frames carry the same records into a second FIFO; reads (and
 // records flagged "respond") come back as responses. The executor serves the JTAG stream, then a pending host
@@ -45,7 +46,7 @@ module top (
     input  wire        AGP_SERR_N,
     inout  wire [7:0]  DBG
 );
-    localparam [5:0] BUILD_ID = 6'd5;
+    localparam [5:0] BUILD_ID = 6'd6;
 
     // ---------------------------------------------------------------- clocks: 33.33 MHz logic, forwarded clock 2 ns ahead
     wire [4:0] pll_clk;
@@ -188,20 +189,21 @@ module top (
     wire [3:0]  t_dout;
     wire        t_oe, t_ready, t_ovf;
     wire [15:0] t_ok, t_bad;
+    wire [7:0]  t_pins;
     teensy_link tl (
         .lclk(lclk), .clk(clk), .d_in(DBG[3:0]), .dir_in(DBG[4]), .valid_in(DBG[5]), .clk_in(DBG[6]),
         .d_out(t_dout), .d_oe(t_oe), .ready_out(t_ready),
         .rec_rdreq(t_rdreq), .rec_q(t_q), .rec_empty(t_empty),
         .resp_wr(resp_wr), .resp_d(resp_d), .resp_room(t_room),
-        .n_ok(t_ok), .n_bad(t_bad), .ovf(t_ovf)
+        .n_ok(t_ok), .n_bad(t_bad), .ovf(t_ovf), .pins(t_pins)
     );
     assign DBG[3:0] = t_oe ? t_dout : 4'bzzzz;
     assign DBG[6:4] = 3'bzzz;
     assign DBG[7]   = t_ready;
-    reg [32:0] t_s1 = 0, t_s2 = 0;               // display only (multi-bit, not coherent mid-update)
-    always @(posedge clk) begin t_s1 <= {t_ovf, t_bad, t_ok}; t_s2 <= t_s1; end
+    reg [40:0] t_s1 = 0, t_s2 = 0;               // display only (multi-bit, not coherent mid-update)
+    always @(posedge clk) begin t_s1 <= {t_pins, t_ovf, t_bad, t_ok}; t_s2 <= t_s1; end
 
-    assign probe = {14'd0, t_empty, t_s2[32], resp_seq, t_s2[31:16], t_s2[15:0], ex_rec, 13'd0, ovf_s[1], !ex_busy && rd_pend == 0, rec_empty, ex_err, ex_cnt,
+    assign probe = {6'd0, t_s2[40:33], t_empty, t_s2[32], resp_seq, t_s2[31:16], t_s2[15:0], ex_rec, 13'd0, ovf_s[1], !ex_busy && rd_pend == 0, rec_empty, ex_err, ex_cnt,
                     retries, BUILD_ID, ~AGP_SERR_N, ~AGP_PERR_N, locked, rpar_ok, ~AGP_REQ_N, ~AGP_INTA_N,
                     ready, rst_rel, pg_ok, busy, done_t, waits, devsel_at, status, rdata};
     reg [255:0] probe_q = 0;

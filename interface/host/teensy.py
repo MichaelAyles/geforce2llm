@@ -7,6 +7,7 @@
   teensy.py id               config read of the card's vendor/device ID through the link
   teensy.py bench [N]        N padding records (no bus cycles) then a ping: raw link throughput
   teensy.py stats            the firmware's counters
+  teensy.py wiretest         walk each J3 line, compare the Teensy and FPGA ends (FPGA build 6)
 
 The FPGA must run build 5 or later (make -C interface/fpga program). JTAG (agp.py) keeps working alongside.
 
@@ -105,6 +106,12 @@ class TeensyLink:
                 break
             n -= k
         return out
+
+    def drive(self, levels, mask):
+        """Wiring test: drive pins directly (bits: 0-3 D, 4 DIR, 5 CLK, 6 VALID); returns GPIO6 bits 16-23
+        {VALID, CLK, READY, DIR, D3..D0} as the Teensy reads them."""
+        self.s.write(b"P" + bytes([levels, mask]))
+        return self._rx(2)[1]
 
     def stats(self):
         self.s.write(b"S")
@@ -208,6 +215,58 @@ class TeensyAgp:
         self.xfer(agp.CMD["io_write"], port, (val << (8 * lane)) & 0xFFFFFFFF, 0xF & ~be)
 
 
+def wiretest(t):
+    """Drive each J3 line from the Teensy and read what the FPGA sees (JTAG probe, build 6), then the reverse for
+    READY. D is only ever driven while DIR is high, when the FPGA keeps its D drivers off."""
+    link = agp.JtagLink()
+    try:
+        p = agp.Probe(link.read_probe())
+        if p.build < 6:
+            sys.exit(f"FPGA build {p.build}: the wiring test needs build 6 (make -C interface/fpga program)")
+        names = ["D0", "D1", "D2", "D3", "DIR", "CLK", "VALID"]
+        # FPGA t_pins: {READY, DIR, VALID, CLK, D3..D0}; Teensy bits here: 0-3 D, 4 DIR, 5 CLK, 6 VALID
+        def fpga_view():
+            v = agp.Probe(link.read_probe()).t_pins
+            return {"D0": v & 1, "D1": v >> 1 & 1, "D2": v >> 2 & 1, "D3": v >> 3 & 1, "CLK": v >> 4 & 1,
+                    "VALID": v >> 5 & 1, "DIR": v >> 6 & 1, "READY": v >> 7 & 1}
+        def teensy_view(r):
+            return {"D0": r & 1, "D1": r >> 1 & 1, "D2": r >> 2 & 1, "D3": r >> 3 & 1, "DIR": r >> 4 & 1,
+                    "READY": r >> 5 & 1, "CLK": r >> 6 & 1, "VALID": r >> 7 & 1}
+        ok = True
+        base = 0x10                                   # DIR high, everything else low, all driven
+        for name in [None] + [n for n in names if n != "DIR"]:
+            lv = base | (0 if name is None else 1 << names.index(name))
+            tv = teensy_view(t.drive(lv, 0x7F))
+            time.sleep(0.01)
+            fv = fpga_view()
+            want = {n: (lv >> i) & 1 for i, n in enumerate(names)}
+            bad = [n for n in names if fv[n] != want[n]]
+            label = "all low (DIR high)" if name is None else f"{name} high"
+            print(f"  {label:20s} FPGA sees " + " ".join(f"{n}={fv[n]}" for n in names) +
+                  f"  READY: FPGA drives {fv['READY']}, Teensy reads {tv['READY']}" +
+                  ("" if not bad else f"   <- MISMATCH {', '.join(bad)}"))
+            ok &= not bad
+        # DIR low: the FPGA takes D (it drives the last nibble, 0 after reset) and READY becomes the handshake
+        tv = teensy_view(t.drive(0x00, 0x70))
+        time.sleep(0.01)
+        fv = fpga_view()
+        print(f"  {'DIR low':20s} FPGA sees DIR={fv['DIR']}, drives READY={fv['READY']}; Teensy reads READY={tv['READY']}"
+              + ("" if fv["DIR"] == 0 else "   <- MISMATCH DIR"))
+        ok &= fv["DIR"] == 0
+        tv = teensy_view(t.drive(0x10, 0x70))
+        time.sleep(0.01)
+        fv = fpga_view()
+        tv = teensy_view(t.drive(0x10, 0x70))
+        print(f"  {'DIR high again':20s} FPGA READY={fv['READY']} (room for frames: expect 1), Teensy reads {tv['READY']}"
+              + ("" if fv["READY"] == tv["READY"] == 1 else "   <- READY not getting through"))
+        ok &= fv["READY"] == tv["READY"] == 1
+        t.drive(0, 0)
+        print("wiring OK" if ok else "wiring has faults (see above); pins released")
+    finally:
+        t.drive(0, 0)
+        link.close()
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "ident"
     t = TeensyLink()
@@ -221,6 +280,8 @@ def main():
                 sys.exit("not enabled: READY did not come up, so the pins were released again "
                          "(is the Nano powered and running build 5 or later? agp.py status)")
             print(f"link {'driven' if r & 2 else 'released'}; READY reads {r & 1}")
+        elif cmd == "wiretest":
+            wiretest(t)
         elif cmd == "stats":
             print(t.stats())
         elif cmd == "ping":

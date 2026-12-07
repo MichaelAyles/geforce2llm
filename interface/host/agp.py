@@ -144,6 +144,7 @@ class Probe:
         # Teensy link on J3 (build 5)
         self.t_ok, self.t_bad, self.t_seq = bits(v, 200, 16), bits(v, 216, 16), bits(v, 232, 8)
         self.t_ovf, self.t_empty = bits(v, 240, 1), bits(v, 241, 1)
+        self.t_pins = bits(v, 242, 8)     # build 6: {READY, DIR, VALID, CLK, D3..D0} at the FPGA
 
 
 class Agp:
