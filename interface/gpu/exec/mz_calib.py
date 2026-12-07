@@ -44,6 +44,32 @@ Q12_CAL = ["What is the capital of Spain?", "What colour is grass?", "How many l
 NETS = {"minueza": "minueza", "q12": "q12"}
 
 
+def site_stats_skip(fm, streams, cfg, skip):
+    """compare.site_stats with the first `skip` positions left out of the activation ranges (they still feed the
+    softmax windows): BOS is an attention sink whose residual stream is several times larger than any other
+    token's (q12: 65 vs 9 at layer 2), and a static unit sized for it wastes ~3 bits on every other token; BOS's
+    own values saturate instead"""
+    amax, vec, win = {}, {}, {}
+    for s in streams:
+        fm.reset()
+        for pos in range(len(s) - 1):
+            R = {}
+            fm.forward(s[pos], pos, R)
+            for k, v in R.items():
+                if pos < skip:
+                    continue
+                a = np.abs(v)
+                amax[k] = max(amax.get(k, 0.0), float(a.max()))
+                if k not in ("att_p", "scores") and not k.endswith(("att_p", "scores")):
+                    vec[k] = a if k not in vec else np.maximum(vec[k], a)
+            for l in range(cfg.n_layers):
+                sc = R[f"L{l}.scores"].reshape(cfg.n_heads, pos + 1).max(axis=1)
+                for h in range(cfg.n_heads):
+                    hi, lo = win.get((l, h), (-1e9, 1e9))
+                    win[(l, h)] = (max(hi, sc[h]), min(lo, sc[h]))
+    return {"amax": amax, "vec": vec, "win": win}
+
+
 def calibrated(opts=None, cal_len=80, verbose=True, net="minueza"):
     """-> (cfg, w, tok, gm) for Minueza (or net="q12"), gm calibrated and reset"""
     o = dict(DEFAULT_OPTS)
@@ -64,7 +90,7 @@ def calibrated(opts=None, cal_len=80, verbose=True, net="minueza"):
     cal += [answer_stream(fm, tok, q, cal_len, 0.8, rng) for q in qs[:4]]
     if net == "q12":            # sampled answers too: the chat loop samples at a temperature
         cal += [answer_stream(fm, tok, q, cal_len, 0.8, rng) for q in Q12_CAL]
-    st = site_stats(fm, cal, cfg)
+    st = site_stats(fm, cal, cfg) if not o.get("skip_bos") else site_stats_skip(fm, cal, cfg, 1)
     gm = GPUModel(cfg, w, st, G.HW(), o)
     gm.calibrate(cal)
     gm.reset()

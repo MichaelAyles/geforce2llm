@@ -745,3 +745,43 @@ resident stream through a fake NV11), `exec/run_mz.py` (card: `--check`, `--bise
 (~10 tok/s). The working set is at VRAM 0 with pitch 640 (scan out at start 0); everything not written is 128.
 The RMSNorm sum of squares in the simulator is now pixel-structured (`norm_px`), the only order the card can do at
 width 78. Measured: a RECT texture must be under 2048 rows high (lm_head tiles of 2044 rows).
+
+## 10. Our 12M Q&A model, the 1600x1200 view, sampling, the memory-map overlay (December 2026)
+
+**Model.** `--model q12` in `exec/verify_mz.py`, `exec/run_mz.py` and `host/mz_loop.py` runs the Q&A model
+trained in `train/` (dim 384, 6 layers, 6 heads of 64, hidden 1024, vocab 4096) through the same compiler as
+Minueza (`exec/compiler_mz.py`, plan D, current simulator), calibrated by `exec/mz_calib.py` (`net="q12"`,
+ctx 256 instead of the trained 512: answers are short, and the KV cache then fits the screen). Tokenizer:
+`sim/model.py` `ChatTokenizer`: BOS `<|user|>` question `<|assistant|>`, stop at EOS 2; byte fallback at ids
+5..260; the encoder works per codepoint like run.c (equal to sentencepiece on every question used).
+SimCard = gpu_model bit for bit (22 positions, 2222 sites).
+
+**Layout for a 1600x1200x8 screen (VBE 145h).** The working set is at VRAM 0 with a row stride (pitch) of
+**1664** and 1600 bytes of each row used: pitch 1600 = 12.5 x 128 would start every odd row 64 bytes off the
+128-byte TEX_OFFSET alignment, and per-row texture offsets (softmax rows, vectors read as INDEX8) would be refused.
+The CRTC scans out with pitch 1664 (CR13/CR19/CR42 = 208), so screen line y is working-set row y. q12 uses
+1182 rows, padded to 1200 so that every unwritten byte on screen is 128 (black): vectors (rows 0-8), softmax rows
+and trees (9-26), logits (27-29) and logits + noise (30-32), the product zone (33-416, lm_head in 1536-row tiles),
+the K caches (6 x 64 rows of 1536 bytes), the V caches (6 side by side, 256 x 384). `MzCompiler(pitch, width,
+tile, za_rows, screen_rows)`; `build(net, wide=True)` puts Minueza in the same layout (1041 rows; its weights
+leave no room to pad, so the bottom of the screen shows the start of its constants); `Compiler(gm, cfg,
+pitch)` does it for stories260K (bit-exact at 640 and 1664).
+
+**Sampling on the card (Gumbel-max).** With a temperature T > 0 one pass computes logits_s = (logit x ca +
+noise x cb) / 255 over the 2-D logits image, ca = 128 (the logits at half scale, so the sum does not saturate at
+the top), cb / ca = T / (12 u) where u is the logits' unit and the noise table holds Gumbel samples at 12 a unit
+(S8). The existing argmax then picks argmax(logit / T + g), a sample from softmax(logit / T). The noise table is
+resident (logits-image size + 2048 x 128 bytes); each token reads a window starting 128 k bytes in, k chosen by the
+host (a Slot, patched like the cache position). Still one dword read back a token. Precision: the logits are
+8-bit (q12: u = 0.19 nats a step), and halving them leaves 0.39 nats a step, so at T = 0.7 the sampled
+distribution is a quantised version of softmax(logit / T). Reading the 4 KB of logits back instead would cost
+1024 single-dword reads a token (each a USB round trip), more than the token itself. T = 0 (no noise pass) is
+the bit-exact greedy path.
+
+**Overlay.** `MzCompiler.layout_map()` lists every region of the scanout window (name, VRAM address, screen
+x/y/w/h, description, group); mz_loop posts it to the capture server (`POST /layout`), whose page draws it as
+an SVG over the video (toggle "memory map", hover for address and description). Screen to capture: measured
+from a test pattern (lastcall/align_1600c.png): the HDMI converter does not letterbox 1600x1200 into 1920x1080
+but scales rows by 0.8996 (all 1200 visible) and columns by 1.2271 (screen columns above ~1564 are cropped):
+capture_x = 1.2271 x + 0.2, capture_y = 0.8996 y + 0.4. The SVG's viewBox is the capture frame with the video's
+contain fit, so the boxes stay registered when the window resizes.

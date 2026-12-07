@@ -115,7 +115,7 @@ PAGE = b"""<!DOCTYPE html>
 <style>
 html,body{margin:0;height:100%;background:#111;color:#bbb;font:13px system-ui,sans-serif}
 #v,#ov{position:absolute;left:0;right:0;top:0;width:100%;height:calc(64% - 12px);object-fit:contain}
-#ov{pointer-events:none;display:none} body.map #ov{display:block}
+#ov{pointer-events:none;display:none;overflow:hidden} body.map #ov{display:block}
 #ov rect{fill:transparent;stroke-width:1.5;pointer-events:all;cursor:crosshair}
 #ov rect:hover{fill:rgba(255,255,255,.18);stroke-width:3}
 #ov text{font:13px ui-monospace,monospace;paint-order:stroke;stroke:#000;stroke-width:3px;pointer-events:none}

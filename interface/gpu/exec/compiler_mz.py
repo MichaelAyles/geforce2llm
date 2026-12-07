@@ -843,5 +843,7 @@ def build(net="minueza", temperature=0.0, cal_len=80, wide=False, **layout):
     kw = dict(MODELS[net]["layout"])
     if wide:
         kw.update(WIDE)
+        if net == "minueza":            # 1041 rows; padding to 1200 does not fit in VRAM with its 24 MB of weights
+            kw.pop("screen_rows")       # (rows 1041.. of the screen show the start of the constants)
     kw.update(layout)
     return cfg, w, tok, gm, MzCompiler(gm, cfg, temperature=temperature, **kw)
