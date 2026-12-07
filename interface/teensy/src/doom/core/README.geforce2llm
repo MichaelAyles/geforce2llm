@@ -30,3 +30,15 @@ Changes (each marked "geforce2llm" in the code):
   g_game.c,       -fast / nightmare no longer halve the demons' tics in states[] (read-only now): p_mobj.c does it
   p_mobj.c/.h     when a mobj enters one of those states (fast_sargs)
   statdump.c      MAX_CAPTURES 1 (was 32: 6 KB of RAM for -statdump)
+
+GeForce renderer hooks (DOOM_GPU builds only, env doomgpu; see ../gpu_render.c), each marked "geforce2llm":
+  r_main.c        R_RenderPlayerView: with dg_gpu_active, only the BSP walk runs (no visplanes, no masked pass),
+                  bracketed by gpu_view_begin / gpu_view_end, which draws the view on the card
+  r_bsp.c         R_Subsector: records the subsector (gpu_visit_subsector), collects sprites and walks the segs for
+                  their solid-seg clipping, no R_FindPlane; R_RenderBSPNode tests the box of a child's floor area
+                  (gpu_node_bbox) instead of its segs' box
+  r_segs.c        R_StoreWallRange: marks the line for the automap and returns
+  r_defs.h,       vissprite_t.gpu_ss: the thing's subsector (sprite ordering)
+  r_things.c
+  r_data.c        R_GpuTextureInfo / R_GpuTexturePatch: a wall texture's patches (texture_t is private there)
+  p_setup.c       P_SetupLevel calls gpu_level_setup after P_GroupLines

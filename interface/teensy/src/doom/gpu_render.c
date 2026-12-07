@@ -172,6 +172,16 @@ static inline uint32_t fbits(float f)
     return x.u;
 }
 
+static void put(void)
+{
+    (void)j3_mem_read(BAR1 + RING, 4);      // posted VRAM writes land before the doorbell (xf86-video-nv WRITE_PUT)
+    j3_mem_write32(R_USER_PUT, ring_cur * 4);
+    ring_put = ring_cur;
+}
+
+// the card starts on a frame's commands while the Teensy is still working out the rest
+#define KICK_DW 2048
+
 static void pb_flush(void)
 {
     if (!pbn)
@@ -180,14 +190,15 @@ static void pb_flush(void)
     ring_cur += pbn;
     gpu_stats.dwords += pbn;
     pbn = 0;
+    if (ring_cur - ring_put >= KICK_DW)
+        put();
 }
 
 static void kick(void)
 {
     pb_flush();
-    (void)j3_mem_read(BAR1 + RING, 4);      // posted VRAM writes land before the doorbell (xf86-video-nv WRITE_PUT)
-    j3_mem_write32(R_USER_PUT, ring_cur * 4);
-    ring_put = ring_cur;
+    if (ring_cur != ring_put)
+        put();
 }
 
 static uint32_t rd(uint32_t a) { return j3_mem_read(a, 4); }
@@ -231,7 +242,7 @@ WARM static void ring_wrap(void)
 
 static inline uint32_t *pb_need(int n)
 {
-    if (ring_cur + pbn + n + 2 > RING_DW) {
+    if (ring_cur + pbn + n + 64 > RING_DW) {     // wrap with room to spare (nv11.py saw INVALID_CMD near the end)
         pb_flush();
         ring_wrap();
     }
