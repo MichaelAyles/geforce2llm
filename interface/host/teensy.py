@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Talk to the GeForce through the Teensy 4.1 on J3 (teensy/ firmware, fpga/teensy_link.v): the fast host link.
+
+  teensy.py ident            firmware ident and pin check
+  teensy.py enable|disable   drive the J3 link / let go of every pin (the firmware starts with the pins released)
+  teensy.py ping             a no-op round trip through the FPGA's executor (returns its counters)
+  teensy.py id               config read of the card's vendor/device ID through the link
+  teensy.py bench [N]        N padding records (no bus cycles) then a ping: raw link throughput
+  teensy.py stats            the firmware's counters
+
+The FPGA must run build 5 or later (make -C interface/fpga program). JTAG (agp.py) keeps working alongside.
+
+TeensyAgp offers the same calls as agp.Agp (xfer, queue_write, flush, cfg_read, cfg_write, rd32, wr32, io_read,
+io_write), so the POST harness can run over either link.
+"""
+import struct
+import sys
+import time
+from collections import namedtuple
+from pathlib import Path
+
+import serial
+from serial.tools import list_ports
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agp  # noqa: E402
+
+FLAG_RESPOND = 1
+Result = namedtuple("Result", "rdata status")
+
+
+def frame(cmd, addr, wdata=0, be_n=0, flags=0):
+    v = (cmd << 68) | (be_n << 64) | (addr << 32) | wdata | (flags << 72) | (0xA << 76)
+    b = v.to_bytes(10, "little")
+    return b + bytes([sum(b) & 0xFF])
+
+
+def find_port():
+    for p in list_ports.comports():
+        if p.vid == 0x16C0 and p.pid in (0x0483, 0x0489):
+            return p.device
+    return None
+
+
+class TeensyLink:
+    def __init__(self, port=None):
+        port = port or find_port()
+        if not port:
+            sys.exit("Teensy not found (USB 16C0:0483): is it plugged in and running teensy/ firmware?")
+        self.s = serial.Serial(port, timeout=2)
+        self.s.reset_input_buffer()
+
+    def _rx(self, n):
+        b = self.s.read(n)
+        if len(b) != n:
+            raise IOError(f"Teensy: short reply ({len(b)} of {n} bytes)")
+        return b
+
+    def ident(self):
+        self.s.write(b"I")
+        r = self._rx(1 + 31 + 4)
+        return r[1:32].rstrip(b"\0").decode(), struct.unpack("<I", r[32:])[0]
+
+    def enable(self, on=True):
+        self.s.write(b"E" + bytes([1 if on else 0]))
+        return self._rx(2)[1]
+
+    def set_delay(self, cycles):
+        self.s.write(b"D" + struct.pack("<H", cycles))
+        self._rx(1)
+
+    def send(self, frames):
+        for i in range(0, len(frames), 4096):
+            chunk = frames[i:i + 4096]
+            self.s.write(b"F" + struct.pack("<H", len(chunk)) + b"".join(chunk))
+
+    def read(self, n):
+        """n responses -> [(rdata, status, seq)]; fewer if the FPGA stopped answering."""
+        out = []
+        while n:
+            k = min(n, 256)
+            self.s.write(b"R" + struct.pack("<H", k))
+            r = self._rx(3)
+            got = struct.unpack("<H", r[1:])[0]
+            data = self._rx(6 * got)
+            for i in range(got):
+                v = int.from_bytes(data[6 * i:6 * i + 6], "little")
+                if (v >> 36) & 0xF != 5:
+                    raise IOError(f"Teensy: response without its marker: {v:012X}")
+                out.append((v & 0xFFFFFFFF, (v >> 32) & 7, v >> 40))
+            if got < k:
+                break
+            n -= k
+        return out
+
+    def stats(self):
+        self.s.write(b"S")
+        r = self._rx(1 + 12 + 4)
+        frames, rto, pto = struct.unpack("<III", r[1:13])
+        return dict(frames=frames, ready_timeouts=rto, response_timeouts=pto, enabled=r[13], ready=r[14],
+                    delay=struct.unpack("<H", r[15:17])[0])
+
+    def close(self):
+        self.s.close()
+
+
+class TeensyAgp:
+    """agp.Agp's transaction calls over the Teensy link. Writes are queued and sent in bulk; a read (or flush with
+    wait) sends everything queued plus the read, then collects the answer, checking its sequence number."""
+
+    def __init__(self, link, seq=None):
+        self.t = link
+        self.queue = []
+        self.seq = seq
+        self.streamed = self.count = 0
+        self.stream_errors = 0
+        self.retries = 0
+        if self.seq is None:
+            self.ping()
+
+    def _expect(self, n):
+        r = self.t.read(n)
+        if len(r) != n:
+            raise agp.BusError(f"Teensy link: {len(r)} of {n} responses (FPGA not answering: build 5 loaded?)")
+        for rdata, status, seq in r:
+            if self.seq is not None and seq != self.seq:
+                raise agp.BusError(f"Teensy link: response {seq} where {self.seq} was expected (lost frames?)")
+            self.seq = (seq + 1) & 0xFF
+        return r
+
+    def ping(self):
+        """Fence: every frame sent so far has run. Returns the executor's (records run, records failed)."""
+        self.queue.append(frame(0, 0, flags=FLAG_RESPOND))
+        self.t.send(self.queue)
+        self.queue = []
+        rdata, _, _ = self._expect(1)[0]
+        return rdata & 0xFFFF, rdata >> 16
+
+    def queue_write(self, cmd, addr, wdata, be_n):
+        self.queue.append(frame(cmd, addr, wdata, be_n))
+        self.streamed += 1
+        if len(self.queue) >= 4096:
+            self.t.send(self.queue)
+            self.queue = []
+
+    def flush(self, wait=True):
+        if wait:
+            before = getattr(self, "_err", None)
+            _, err = self.ping()
+            if before is not None and err != before:
+                self.stream_errors += (err - before) & 0xFFFF
+            self._err = err
+        elif self.queue:
+            self.t.send(self.queue)
+            self.queue = []
+
+    def xfer(self, cmd, addr, wdata=0, be_n=0, check=True, retries=200):
+        if cmd in (agp.CMD["mem_write"], agp.CMD["io_write"]):
+            self.queue_write(cmd, addr, wdata, be_n)
+            return None
+        self.queue.append(frame(cmd, addr, wdata, be_n, FLAG_RESPOND))
+        self.t.send(self.queue)
+        self.queue = []
+        self.count += 1
+        rdata, status, _ = self._expect(1)[0]
+        if status == 1 and cmd != agp.CMD["cfg_read"] and not (cmd & 1):
+            rdata = 0xFFFFFFFF                      # master abort reads all-ones, as on a PC
+        r = Result(rdata, status)
+        if check and status not in (0, 1):
+            raise agp.BusError(f"cmd {cmd:X} at {addr:08X}: {agp.STATUS.get(status, status)}")
+        return r
+
+    # the same helpers as agp.Agp
+    def cfg_read(self, reg, func=0):
+        return self.xfer(agp.CMD["cfg_read"], (1 << 16) | (func << 8) | (reg & 0xFC), check=False)
+
+    def cfg_write(self, reg, val, func=0):
+        return self.xfer(agp.CMD["cfg_write"], (1 << 16) | (func << 8) | (reg & 0xFC), val)
+
+    def rd32(self, addr):
+        return self.xfer(agp.CMD["mem_read"], addr).rdata
+
+    def wr32(self, addr, val):
+        self.xfer(agp.CMD["mem_write"], addr, val)
+
+    def io_read(self, port, size=1):
+        lane = port & 3
+        be = ((1 << size) - 1) << lane
+        v = self.xfer(agp.CMD["io_read"], port, 0, 0xF & ~be).rdata
+        return (v >> (8 * lane)) & ((1 << (8 * size)) - 1)
+
+    def io_write(self, port, val, size=1):
+        lane = port & 3
+        be = ((1 << size) - 1) << lane
+        self.xfer(agp.CMD["io_write"], port, (val << (8 * lane)) & 0xFFFFFFFF, 0xF & ~be)
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "ident"
+    t = TeensyLink()
+    try:
+        if cmd == "ident":
+            name, bad = t.ident()
+            print(f"{name}; pins {'as expected' if not bad else f'MISMATCH mask 0x{bad:02X}'}")
+        elif cmd in ("enable", "disable"):
+            rdy = t.enable(cmd == "enable")
+            print(f"link {'driven' if cmd == 'enable' else 'released'}; READY reads {rdy}")
+        elif cmd == "stats":
+            print(t.stats())
+        elif cmd == "ping":
+            a = TeensyAgp(t)                       # pings once to learn the response sequence
+            t0 = time.perf_counter()
+            ran, err = a.ping()
+            dt = time.perf_counter() - t0
+            print(f"ping ok, round trip {dt * 1000:.2f} ms: executor has run {ran} records, {err} failed "
+                  f"(16-bit counters, shared with JTAG)")
+        elif cmd == "id":
+            a = TeensyAgp(t)
+            r = a.cfg_read(0x00)
+            print(f"cfg 0x00 = 0x{r.rdata:08X} (status {r.status}): "
+                  f"{agp.NV_DEVICES.get(r.rdata >> 16, 'unknown device')}" if r.status == 0 else
+                  f"cfg read: {agp.STATUS.get(r.status, r.status)}")
+        elif cmd == "bench":
+            n = int(sys.argv[2]) if len(sys.argv) > 2 else 100000
+            a = TeensyAgp(t)
+            ran0, _ = a.ping()
+            t0 = time.perf_counter()
+            for _ in range(n):
+                a.queue.append(frame(0, 0))
+                if len(a.queue) >= 4096:
+                    t.send(a.queue)
+                    a.queue = []
+            ran, err = a.ping()
+            dt = time.perf_counter() - t0
+            got = (ran - ran0 - 1) & 0xFFFF
+            print(f"{n} records in {dt:.3f} s: {n / dt:,.0f} records/s, {n * 11 / dt / 1e6:.2f} MB/s of frames; "
+                  f"executor counted {got} (mod 65536: expected {n & 0xFFFF}); {t.stats()}")
+        else:
+            sys.exit(__doc__)
+    finally:
+        t.close()
+
+
+if __name__ == "__main__":
+    main()

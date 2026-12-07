@@ -10,13 +10,20 @@
 //   source (IR 3, 74 bits): [31:0] wdata  [63:32] addr  [67:64] be_n  [71:68] cmd  [72] go toggle  [73] hold reset
 //   stream (IR 1): 72-bit records {cmd, be_n, addr, wdata}, queued and run back to back by the executor below;
 //                  command 0 (interrupt acknowledge, never used here) is padding and is skipped
-//   probe  (IR 2, 200 bits):
+//   probe  (IR 2, 256 bits):
 //     [31:0] rdata  [34:32] status  [38:35] devsel_at  [46:39] waits  [47] done toggle (host transactions only)
 //     [48] busy  [49] pgood  [50] reset released  [51] ready  [52] INTA#  [53] REQ#  [54] read parity ok
 //     [55] PLL locked  [56] PERR#  [57] SERR#  [63:58] build id  [79:64] retries of the last transaction
 //     [95:80] streamed records executed  [111:96] streamed records that ended in a bus error
 //     [112] stream FIFO empty  [113] executor idle  [114] stream FIFO overflowed (sticky)
 //     [199:128] the last streamed record the executor ran
+//     [215:200] Teensy frames accepted  [231:216] Teensy frames rejected  [239:232] response sequence
+//     [240] Teensy record FIFO overflowed (sticky)  [241] Teensy record FIFO empty
+//
+// Teensy link (teensy_link.v) on J3 / DBG0-7: frames carry the same records into a second FIFO; reads (and
+// records flagged "respond") come back as responses. The executor serves the JTAG stream, then a pending host
+// transaction, then Teensy records. The carrier's debug LEDs now show link traffic; the status lights are on
+// the Nano's LEDs only.
 module top (
     input  wire        CLOCK_50,
     output wire [7:0]  LED,
@@ -36,9 +43,9 @@ module top (
     input  wire        AGP_STOP_N,
     input  wire        AGP_PERR_N,
     input  wire        AGP_SERR_N,
-    output wire [7:0]  DBG
+    inout  wire [7:0]  DBG
 );
-    localparam [5:0] BUILD_ID = 6'd4;
+    localparam [5:0] BUILD_ID = 6'd5;
 
     // ---------------------------------------------------------------- clocks: 33.33 MHz logic, forwarded clock 2 ns ahead
     wire [4:0] pll_clk;
@@ -48,9 +55,11 @@ module top (
         .inclk0_input_frequency(20000), .pll_type("AUTO"), .width_clock(5),
         .clk0_multiply_by(2), .clk0_divide_by(3), .clk0_duty_cycle(50), .clk0_phase_shift("0"),
         .clk1_multiply_by(2), .clk1_divide_by(3), .clk1_duty_cycle(50), .clk1_phase_shift("28000"),
-        .port_clk0("PORT_USED"), .port_clk1("PORT_USED"), .port_inclk0("PORT_USED"), .port_locked("PORT_USED")
+        .clk2_multiply_by(8), .clk2_divide_by(3), .clk2_duty_cycle(50), .clk2_phase_shift("0"),
+        .port_clk0("PORT_USED"), .port_clk1("PORT_USED"), .port_clk2("PORT_USED"), .port_inclk0("PORT_USED"), .port_locked("PORT_USED")
     ) pll (.inclk({1'b0, CLOCK_50}), .clk(pll_clk), .locked(locked));
     wire clk = pll_clk[0];
+    wire lclk = pll_clk[2];      // 133.33 MHz: Teensy link sampling
 
     // ---------------------------------------------------------------- power good and reset sequencing
     reg [2:0]  pg_s = 0;
@@ -102,7 +111,7 @@ module top (
                  .aclr(1'b0), .aset(1'b0), .oe(1'b1), .outclocken(1'b1), .sclr(1'b0), .sset(1'b0), .oe_out());
 
     // ---------------------------------------------------------------- host link
-    wire [199:0] probe;
+    wire [255:0] probe;
     wire [71:0]  rec_q;
     wire         rec_empty, ovf_tck;
     reg          rec_rdreq = 1'b0;
@@ -121,26 +130,44 @@ module top (
     reg  [71:0] ex_rec = 0;
     reg         ex_busy = 1'b0, ex_go = 1'b0, host_go = 1'b0, host_pend = 1'b0, host_active = 1'b0;
     reg  [1:0]  rd_pend = 0;     // FIFO read in flight: q is valid two clocks after rdreq is raised
+    reg         rd_t = 1'b0;     // ... from the Teensy FIFO
+    reg         ex_t = 1'b0, ex_resp = 1'b0;   // record being run came from the Teensy / wants a response
+    reg         t_rdreq = 1'b0, resp_wr = 1'b0;
+    reg  [47:0] resp_d = 0;
+    reg  [7:0]  resp_seq = 0;
+    wire [75:0] t_q;
+    wire        t_empty, t_room;
     reg  [15:0] ex_cnt = 0, ex_err = 0;
     reg         done_t = 1'b0;
-    wire        idle = !busy && !ex_busy && !host_active && rd_pend == 0 && !rec_rdreq && !ex_go && !host_go;
+    wire        idle = !busy && !ex_busy && !host_active && rd_pend == 0 && !rec_rdreq && !t_rdreq && !ex_go && !host_go;
+    wire [71:0] nq = rd_t ? t_q[71:0] : rec_q;
     always @(posedge clk) begin
-        rec_rdreq <= 1'b0; ex_go <= 1'b0; host_go <= 1'b0;
-        rd_pend <= {rd_pend[0], rec_rdreq};
+        rec_rdreq <= 1'b0; t_rdreq <= 1'b0; ex_go <= 1'b0; host_go <= 1'b0; resp_wr <= 1'b0;
+        rd_pend <= {rd_pend[0], rec_rdreq | t_rdreq};
         if (go) host_pend <= 1'b1;
         if (rd_pend[1]) begin
-            ex_rec <= rec_q;
-            if (rec_q[71:68] == 4'd0) ex_cnt <= ex_cnt + 1'b1;   // command 0: padding, counted but not run
-            else begin ex_go <= 1'b1; ex_busy <= 1'b1; end
+            ex_rec <= nq;
+            ex_t <= rd_t;
+            ex_resp <= rd_t && (t_q[72] || !nq[68]);   // Teensy reads (even commands) and flagged records answer
+            if (nq[71:68] == 4'd0) begin                // command 0: padding / ping, counted but not run
+                ex_cnt <= ex_cnt + 1'b1;
+                if (rd_t && t_q[72]) begin              // ping: answers with the executor counters
+                    resp_wr <= 1'b1; resp_d <= {resp_seq, 4'h5, 4'd0, ex_err, ex_cnt}; resp_seq <= resp_seq + 1'b1;
+                end
+            end else begin ex_go <= 1'b1; ex_busy <= 1'b1; end
         end else if (idle && rst_rel) begin
-            // a host transaction waits for the stream to drain (the host flushes before reading anyway)
-            if (!rec_empty) rec_rdreq <= 1'b1;
+            // a host transaction waits for the JTAG stream to drain (the host flushes before reading anyway)
+            if (!rec_empty) begin rec_rdreq <= 1'b1; rd_t <= 1'b0; end
             else if (host_pend) begin host_go <= 1'b1; host_pend <= 1'b0; host_active <= 1'b1; end
+            else if (!t_empty && t_room) begin t_rdreq <= 1'b1; rd_t <= 1'b1; end
         end
         if (done) begin
             if (ex_busy) begin
                 ex_busy <= 1'b0; ex_cnt <= ex_cnt + 1'b1;
                 if (status != 3'd0) ex_err <= ex_err + 1'b1;
+                if (ex_resp) begin
+                    resp_wr <= 1'b1; resp_d <= {resp_seq, 4'h5, 1'b0, status, rdata}; resp_seq <= resp_seq + 1'b1;
+                end
             end else begin
                 host_active <= 1'b0; done_t <= ~done_t;
             end
@@ -157,16 +184,32 @@ module top (
         .TRDY_N(AGP_TRDY_N), .DEVSEL_N(AGP_DEVSEL_N), .STOP_N(AGP_STOP_N)
     );
 
-    assign probe = {ex_rec, 13'd0, ovf_s[1], !ex_busy && rd_pend == 0, rec_empty, ex_err, ex_cnt,
+    // ---------------------------------------------------------------- Teensy link on J3
+    wire [3:0]  t_dout;
+    wire        t_oe, t_ready, t_ovf;
+    wire [15:0] t_ok, t_bad;
+    teensy_link tl (
+        .lclk(lclk), .clk(clk), .d_in(DBG[3:0]), .dir_in(DBG[4]), .valid_in(DBG[5]), .clk_in(DBG[6]),
+        .d_out(t_dout), .d_oe(t_oe), .ready_out(t_ready),
+        .rec_rdreq(t_rdreq), .rec_q(t_q), .rec_empty(t_empty),
+        .resp_wr(resp_wr), .resp_d(resp_d), .resp_room(t_room),
+        .n_ok(t_ok), .n_bad(t_bad), .ovf(t_ovf)
+    );
+    assign DBG[3:0] = t_oe ? t_dout : 4'bzzzz;
+    assign DBG[6:4] = 3'bzzz;
+    assign DBG[7]   = t_ready;
+    reg [32:0] t_s1 = 0, t_s2 = 0;               // display only (multi-bit, not coherent mid-update)
+    always @(posedge clk) begin t_s1 <= {t_ovf, t_bad, t_ok}; t_s2 <= t_s1; end
+
+    assign probe = {14'd0, t_empty, t_s2[32], resp_seq, t_s2[31:16], t_s2[15:0], ex_rec, 13'd0, ovf_s[1], !ex_busy && rd_pend == 0, rec_empty, ex_err, ex_cnt,
                     retries, BUILD_ID, ~AGP_SERR_N, ~AGP_PERR_N, locked, rpar_ok, ~AGP_REQ_N, ~AGP_INTA_N,
                     ready, rst_rel, pg_ok, busy, done_t, waits, devsel_at, status, rdata};
-    reg [199:0] probe_q = 0;
+    reg [255:0] probe_q = 0;
     always @(posedge clk) probe_q <= probe;
 
     // ---------------------------------------------------------------- lights
     reg [24:0] hb = 0;
     always @(posedge clk) hb <= hb + 1'b1;
-    // carrier debug LEDs: pgood, reset released, ready, busy, last status ok, INTA#, REQ#, heartbeat
-    assign DBG = {hb[24], ~AGP_REQ_N, ~AGP_INTA_N, status == 3'd0, busy, ready, rst_rel, pg_ok};
-    assign LED = DBG;
+    // Nano LEDs: pgood, reset released, ready, busy, last status ok, INTA#, REQ#, heartbeat
+    assign LED = {hb[24], ~AGP_REQ_N, ~AGP_INTA_N, status == 3'd0, busy, ready, rst_rel, pg_ok};
 endmodule

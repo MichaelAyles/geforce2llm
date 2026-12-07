@@ -4,7 +4,7 @@
 //   0 SRC_READ  DR 74 bits: capture the source register, no update
 //   1 STREAM    DR n x 72 bits: every 72 bits shifted in (LSB first) is pushed as one record into a 1024-deep FIFO;
 //               the record layout is the low 72 bits of the source register {cmd, be_n, addr, wdata}
-//   2 PROBE     DR 200 bits: capture the probe vector
+//   2 PROBE     DR 256 bits: capture the probe vector
 //   3 SRC_WRITE DR 74 bits: capture, then update the source register on Update-DR (same semantics as the old
 //               Sources and Probes source: fields plus a go toggle)
 //
@@ -18,7 +18,7 @@ module jtag_link #(
 ) (
     input  wire         clk,          // logic clock (FIFO read side)
     output reg  [73:0]  src = 74'd0,  // TCK domain; consumers synchronise the go toggle
-    input  wire [199:0] probe,        // captured asynchronously at Capture-DR
+    input  wire [255:0] probe,        // captured asynchronously at Capture-DR
     input  wire         rec_rdreq,
     output wire [71:0]  rec_q,
     output wire         rec_empty,
@@ -42,7 +42,7 @@ module jtag_link #(
     );
 
     reg [73:0]  sdr_src = 0;     // IR 0 / 3
-    reg [199:0] sdr_prb = 0;     // IR 2
+    reg [255:0] sdr_prb = 0;     // IR 2
     reg [71:0]  rec = 0;         // IR 1
     reg [6:0]   nbit = 0;
     reg [3:0]   skip = 0;
@@ -69,7 +69,7 @@ module jtag_link #(
                         else begin wrreq <= 1'b1; wdata <= {tdi, rec[71:1]}; end
                     end else nbit <= nbit + 1'b1;
                 end
-                2'd2:    sdr_prb <= {tdi, sdr_prb[199:1]};
+                2'd2:    sdr_prb <= {tdi, sdr_prb[255:1]};
                 default: sdr_src <= {tdi, sdr_src[73:1]};
             endcase
         end

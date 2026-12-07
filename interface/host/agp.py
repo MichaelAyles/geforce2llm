@@ -25,7 +25,7 @@ import sys
 import time
 
 IMAGE = os.environ.get("QUARTUS_IMAGE", "docker.io/raetro/quartus:21.1.1")
-SRC_W, PROBE_W = 74, 200
+SRC_W, PROBE_W = 74, 256   # a 256-bit read of build 4's 200-bit probe still gives its 200 bits
 REC_BITS = 72
 STREAM_CHUNK = 8192            # records per scan
 CMD = dict(io_read=0x2, io_write=0x3, mem_read=0x6, mem_write=0x7, cfg_read=0xA, cfg_write=0xB)
@@ -61,7 +61,7 @@ device_lock -timeout 10000
 set ::ir -1
 proc ir {v} { if {$::ir != $v} { device_virtual_ir_shift -instance_index 0 -ir_value $v -no_captured_ir_value; set ::ir $v } }
 proc w {v} { ir 3; device_virtual_dr_shift -instance_index 0 -length 74 -dr_value $v -value_in_hex -no_captured_dr_value }
-proc r {} { ir 2; puts "P=[device_virtual_dr_shift -instance_index 0 -length 200 -dr_value [string repeat 0 50] -value_in_hex]" }
+proc r {} { ir 2; puts "P=[device_virtual_dr_shift -instance_index 0 -length 256 -dr_value [string repeat 0 64] -value_in_hex]" }
 proc s {} { ir 0; puts "S=[device_virtual_dr_shift -instance_index 0 -length 74 -dr_value [string repeat 0 19] -value_in_hex]" }
 proc b {n v} { ir 1; device_virtual_dr_shift -instance_index 0 -length $n -dr_value $v -value_in_hex -no_captured_dr_value }
 puts "OPEN=ok"
@@ -141,6 +141,9 @@ class Probe:
         self.hw_retries = bits(v, 64, 16)
         self.ex_cnt, self.ex_err = bits(v, 80, 16), bits(v, 96, 16)
         self.fifo_empty, self.ex_idle, self.overflow = bits(v, 112, 1), bits(v, 113, 1), bits(v, 114, 1)
+        # Teensy link on J3 (build 5)
+        self.t_ok, self.t_bad, self.t_seq = bits(v, 200, 16), bits(v, 216, 16), bits(v, 232, 8)
+        self.t_ovf, self.t_empty = bits(v, 240, 1), bits(v, 241, 1)
 
 
 class Agp:
@@ -309,6 +312,9 @@ def describe(p):
         s.append("REQ# asserted")
     if p.perr or p.serr:
         s.append(f"PERR#={'low' if p.perr else 'high'} SERR#={'low' if p.serr else 'high'}")
+    if p.build >= 5:
+        s.append(f"Teensy link: {p.t_ok} frames in, {p.t_bad} rejected, {p.t_seq} responses"
+                 + (", FIFO OVERFLOWED" if p.t_ovf else ""))
     return ", ".join(s)
 
 

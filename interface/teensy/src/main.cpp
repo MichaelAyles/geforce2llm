@@ -1,0 +1,183 @@
+// Teensy 4.1 bridge between the PC (USB serial, 480 Mbit/s) and the FPGA's J3 link (interface/fpga/teensy_link.v).
+//
+// Wiring (hw/placement page, "Teensy 4.1 cable"; 100 ohm in series in each signal wire, GND to J3.9 and J3.10):
+//   pin 19 D0  pin 18 D1  pin 14 D2  pin 15 D3   (GPIO6 bits 16-19: one store puts a nibble out)
+//   pin 40 DIR (bit 20)   pin 41 READY (bit 21, input)   pin 17 CLK (bit 22)   pin 16 VALID (bit 23)
+//
+// The pins stay inputs until the PC sends 'E' 1, so a Teensy plugged in while the FPGA runs some other design
+// never drives against it.
+//
+// PC protocol (host/teensy.py). Every command starts with one byte; numbers are little-endian.
+//   'I'                 -> 'I' + 31-byte ident string (NUL padded) + u32 GPIO6 masks check (0 = pins as expected)
+//   'E' u8 on           -> 'E' u8 READY level        drive the link (DIR high, CLK low) or release every pin
+//   'D' u16 cycles      -> 'D'                       CPU cycles (600 MHz) between nibble stores, default 40
+//   'F' u16 n, n x 11 bytes                          frames to the FPGA (no reply; errors are counted, see 'S')
+//   'R' u16 n           -> 'R' u16 got, got x 6 bytes   read n responses (stops early on a 50 ms timeout)
+//   'S'                 -> 'S' u32 frames, u32 ready timeouts, u32 response timeouts, u8 enabled, u8 READY, u16 delay
+#include <Arduino.h>
+
+static const uint8_t PIN_D[4] = {19, 18, 14, 15};
+static const uint8_t PIN_DIR = 40, PIN_READY = 41, PIN_CLK = 17, PIN_VALID = 16;
+static const uint32_t B_D = 0xFu << 16, B_DIR = 1u << 20, B_READY = 1u << 21, B_CLK = 1u << 22, B_VALID = 1u << 23;
+static const uint32_t B_OUT = B_D | B_DIR | B_CLK | B_VALID;
+
+static uint32_t others;          // GPIO6 bits that are not ours, kept as they were
+static uint32_t clk_lvl = 0;     // B_CLK or 0
+static uint32_t delay_cyc = 40;
+static bool enabled = false;
+static uint32_t n_frames = 0, n_ready_to = 0, n_resp_to = 0;
+static uint8_t buf[11 * 256];
+
+static inline void wait_cycles(uint32_t t0, uint32_t n) { while (ARM_DWT_CYCCNT - t0 < n) {} }
+static inline bool ready() { return GPIO6_PSR & B_READY; }
+
+static uint32_t check_pins() {
+    // the masks the core reports for our pins must be the GPIO6 bits this code assumes
+    uint32_t bad = 0;
+    for (int i = 0; i < 4; i++)
+        if (portOutputRegister(PIN_D[i]) != &GPIO6_DR || digitalPinToBitMask(PIN_D[i]) != (1u << (16 + i))) bad |= 1u << i;
+    if (portOutputRegister(PIN_DIR) != &GPIO6_DR || digitalPinToBitMask(PIN_DIR) != B_DIR) bad |= 1u << 4;
+    if (portOutputRegister(PIN_READY) != &GPIO6_DR || digitalPinToBitMask(PIN_READY) != B_READY) bad |= 1u << 5;
+    if (portOutputRegister(PIN_CLK) != &GPIO6_DR || digitalPinToBitMask(PIN_CLK) != B_CLK) bad |= 1u << 6;
+    if (portOutputRegister(PIN_VALID) != &GPIO6_DR || digitalPinToBitMask(PIN_VALID) != B_VALID) bad |= 1u << 7;
+    return bad;
+}
+
+static void release_pins() {
+    for (int i = 0; i < 4; i++) pinMode(PIN_D[i], INPUT);
+    pinMode(PIN_DIR, INPUT); pinMode(PIN_CLK, INPUT); pinMode(PIN_VALID, INPUT); pinMode(PIN_READY, INPUT);
+    enabled = false;
+}
+
+static void enable_pins() {
+    others = GPIO6_DR & ~B_OUT;
+    clk_lvl = 0;
+    GPIO6_DR = others | B_DIR;                 // levels first, then switch the pins to outputs
+    for (int i = 0; i < 4; i++) pinMode(PIN_D[i], OUTPUT);
+    pinMode(PIN_DIR, OUTPUT); pinMode(PIN_CLK, OUTPUT); pinMode(PIN_VALID, OUTPUT);
+    pinMode(PIN_READY, INPUT);
+    enabled = true;
+}
+
+static bool wait_ready_write() {               // write mode: READY = the FPGA has room for 64 frames
+    uint32_t t0 = millis();
+    while (!ready())
+        if (millis() - t0 > 50) { n_ready_to++; return false; }
+    return true;
+}
+
+// one frame = 22 nibbles, least significant first; VALID with the first
+static void send_frame(const uint8_t *f) {
+    uint32_t t = ARM_DWT_CYCCNT;
+    for (int i = 0; i < 22; i++) {
+        uint32_t nib = (i & 1) ? (f[i >> 1] >> 4) : (f[i >> 1] & 0xF);
+        clk_lvl ^= B_CLK;
+        uint32_t v = others | B_DIR | clk_lvl | (nib << 16) | (i == 0 ? B_VALID : 0);
+        wait_cycles(t, delay_cyc);
+        GPIO6_DR = v;
+        t = ARM_DWT_CYCCNT;
+    }
+    wait_cycles(t, delay_cyc);
+    n_frames++;
+}
+
+static void read_mode(bool on) {
+    uint32_t t = ARM_DWT_CYCCNT;
+    if (on) {
+        GPIO6_GDIR &= ~B_D;                    // let go of D first
+        wait_cycles(t, 60);
+        GPIO6_DR = others | clk_lvl;           // DIR low: the FPGA drives D after it has seen this
+    } else {
+        GPIO6_DR = others | B_DIR | clk_lvl;   // DIR high: the FPGA lets go of D ...
+        wait_cycles(t, 120);                   // ... ~4 samples later; 200 ns is plenty
+        GPIO6_GDIR |= B_D;
+    }
+    wait_cycles(ARM_DWT_CYCCNT, 120);
+}
+
+// one response = 12 nibbles; each CLK toggle asks for the next, READY == CLK says it is on D
+static bool read_response(uint8_t *r) {
+    for (int i = 0; i < 12; i++) {
+        clk_lvl ^= B_CLK;
+        GPIO6_DR = others | clk_lvl;
+        uint32_t want = clk_lvl ? B_READY : 0, t0 = millis();
+        uint32_t psr;
+        while (((psr = GPIO6_PSR) & B_READY) != want)
+            if (millis() - t0 > 50) { n_resp_to++; return false; }
+        psr = GPIO6_PSR;                       // once more, after READY: D settled with it
+        uint8_t nib = (psr >> 16) & 0xF;
+        if (i & 1) r[i >> 1] |= nib << 4; else r[i >> 1] = nib;
+    }
+    return true;
+}
+
+static void put16(uint16_t v) { Serial.write(v & 0xFF); Serial.write(v >> 8); }
+static void put32(uint32_t v) { put16(v & 0xFFFF); put16(v >> 16); }
+static uint16_t get16() { uint8_t b[2]; Serial.readBytes((char *)b, 2); return b[0] | (b[1] << 8); }
+
+void setup() {
+    ARM_DEMCR |= ARM_DEMCR_TRCENA;
+    ARM_DWT_CTRL |= ARM_DWT_CTRL_CYCCNTENA;
+    release_pins();
+    pinMode(LED_BUILTIN, OUTPUT);
+    Serial.begin(0);
+    Serial.setTimeout(1000);
+}
+
+void loop() {
+    digitalWriteFast(LED_BUILTIN, enabled);
+    if (!Serial.available()) return;
+    int op = Serial.read();
+    switch (op) {
+    case 'I': {
+        char id[31] = "geforce2llm teensy link v1";
+        Serial.write('I'); Serial.write((uint8_t *)id, sizeof id); put32(check_pins());
+        break;
+    }
+    case 'E': {
+        uint8_t on = 0; Serial.readBytes((char *)&on, 1);
+        if (on && !check_pins()) enable_pins(); else release_pins();
+        delayMicroseconds(5);
+        Serial.write('E'); Serial.write(ready() ? 1 : 0);
+        break;
+    }
+    case 'D':
+        delay_cyc = get16();
+        Serial.write('D');
+        break;
+    case 'F': {
+        uint32_t n = get16();
+        while (n) {
+            uint32_t k = n > 256 ? 256 : n;
+            size_t got = Serial.readBytes((char *)buf, 11 * k);
+            if (got != 11 * k) return;                         // the PC stopped mid-packet: resynchronise on the next op
+            if (enabled)
+                for (uint32_t i = 0; i < k; i++) {
+                    if ((i & 31) == 0 && !wait_ready_write()) break;
+                    send_frame(buf + 11 * i);
+                }
+            n -= k;
+        }
+        break;
+    }
+    case 'R': {
+        uint32_t n = get16(), got = 0;
+        static uint8_t r[6 * 256];
+        if (n > 256) n = 256;
+        if (enabled) {
+            read_mode(true);
+            while (got < n && read_response(r + 6 * got)) got++;
+            read_mode(false);
+        }
+        Serial.write('R'); put16(got); Serial.write(r, 6 * got);
+        break;
+    }
+    case 'S':
+        Serial.write('S'); put32(n_frames); put32(n_ready_to); put32(n_resp_to);
+        Serial.write(enabled); Serial.write(ready() ? 1 : 0); put16(delay_cyc);
+        break;
+    default:
+        break;                                                 // unknown byte: skip it
+    }
+    Serial.send_now();
+}

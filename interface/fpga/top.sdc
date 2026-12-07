@@ -17,3 +17,7 @@ set_multicycle_path -hold  -from [get_clocks agp_clk] -to [get_clocks {*pll1|clk
 # slow / static
 set_false_path -from [get_ports {CARD_PGOOD AGP_INTA_N AGP_REQ_N AGP_PERR_N AGP_SERR_N}]
 set_false_path -to [get_ports {AGP_RST_N AGP_GNT_N LED[*] DBG[*]}]
+# Teensy link: J3 inputs are sampled asynchronously (synchronisers in teensy_link.v); the 133 MHz sampling clock
+# meets the logic clock only through dual-clock FIFOs and display-only counters
+set_false_path -from [get_ports {DBG[*]}]
+set_clock_groups -asynchronous -group [get_clocks {*pll1|clk[0]}] -group [get_clocks {*pll1|clk[2]}]
