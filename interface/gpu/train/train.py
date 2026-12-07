@@ -173,6 +173,7 @@ def main():
     tok_per_step = a.batch * a.accum * a.seq
     hist = []
     best = [float('inf')]
+    skipped = 0
     x, y, m = get_batch(train_src, rng, a.batch, a.seq, dev)
     for it in range(step0, a.iters + 1):
         QAT["on"] = it >= a.qat_from * a.iters
@@ -206,7 +207,11 @@ def main():
             x, y, m = get_batch(train_src, rng, a.batch, a.seq, dev)
             (loss / a.accum).backward()
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-        opt.step()
+        if torch.isfinite(gn):
+            opt.step()
+        else:                                    # one non-finite gradient would turn every weight into NaN
+            skipped += 1
+            print(f"step {it}: non-finite gradient, step skipped ({skipped} so far)", flush=True)
         opt.zero_grad(set_to_none=True)
         if it % 50 == 0:
             el = time.time() - t0
