@@ -13,6 +13,8 @@ grab) and nothing else has to open the device. grab.py uses this server when it 
   /frame.png             the next frame after the request, as PNG (?fresh=0: the newest one, no wait)
   /record?seconds=5&out=/path/clip.mp4   record from now, H.264; answers when the file is written
   /status                JSON: device, frames, fps, viewers, keys
+  /chat/stream           server-sent events: the chat feed the page shows under the video
+  POST /chat/event       JSON {"type": "q"|"tok"|"end"|"info", "text": ...} from the model runner
   /key?d=CODE / ?u=CODE  a Doom key pressed / released (the page sends these): to the Teensy's Doom firmware
 
 Keys: with "keys to Doom" ticked, keys pressed on the page go to the Teensy as real press/release events, in
@@ -100,13 +102,19 @@ PAGE = b"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>GeForce2 capture</title>
 <style>
 html,body{margin:0;height:100%;background:#111;color:#bbb;font:13px system-ui,sans-serif}
-#v{position:absolute;inset:0 0 24px 0;width:100%;height:calc(100% - 24px);object-fit:contain}
+#v{position:absolute;left:0;right:0;top:0;width:100%;height:calc(64% - 12px);object-fit:contain}
+#c{position:absolute;left:0;right:0;top:64%;bottom:24px;overflow-y:auto;padding:8px 14px;background:#151515;
+   border-top:1px solid #2a2a2a;font:15px ui-monospace,monospace;color:#ddd}
+#c .q{color:#8ab4f8;margin-top:10px} #c .q:before{content:"> "}
+#c .a{color:#e8e8e8;white-space:pre-wrap} #c .a.live:after{content:"\2588";color:#4a8;animation:b 1s steps(1) infinite}
+#c .i{color:#777;font-size:12px} @keyframes b{50%{opacity:0}}
 #s{position:absolute;left:0;right:0;bottom:0;height:24px;line-height:24px;padding:0 10px;background:#1b1b1b}
 a{color:#8ab4f8}
 #k{position:absolute;right:10px;bottom:0;height:24px;line-height:24px;user-select:none}
 body.keys #v{outline:2px solid #4a8;outline-offset:-2px}
 </style></head><body>
 <img id="v" src="/stream" alt="capture">
+<div id="c"><div class="i">chat: answers appear here as the card produces them, token by token</div></div>
 <div id="s">connecting...</div>
 <label id="k"><input type="checkbox" id="kc"> keys to Doom</label>
 <script>
@@ -149,6 +157,25 @@ document.addEventListener('keyup', e => {
   const c = DK[e.code]; held.delete(c); key(false, c);
 });
 window.addEventListener('blur', releaseAll);
+
+// chat feed: question / token / end / info events from the model runner (POST /chat/event)
+const cbox = document.getElementById('c');
+let live = null;
+function line(cls, text) {
+  const d = document.createElement('div'); d.className = cls; d.textContent = text; cbox.appendChild(d);
+  while (cbox.children.length > 400) cbox.removeChild(cbox.firstChild);
+  return d;
+}
+function chatEvent(e) {
+  const near = cbox.scrollHeight - cbox.scrollTop - cbox.clientHeight < 60;
+  if (e.type === 'q') { if (live) live.classList.remove('live'); line('q', e.text); live = line('a live', ''); }
+  else if (e.type === 'tok') { if (!live) live = line('a live', ''); live.textContent += e.text; }
+  else if (e.type === 'end') { if (live) { live.classList.remove('live'); if (e.text) line('i', e.text); } live = null; }
+  else if (e.type === 'info') line('i', e.text);
+  if (near) cbox.scrollTop = cbox.scrollHeight;
+}
+const es = new EventSource('/chat/stream');
+es.onmessage = m => chatEvent(JSON.parse(m.data));
 </script></body></html>"""
 
 
@@ -202,9 +229,31 @@ class Capture:
             return self.n, self.frame
 
 
+class Chat:
+    """Events from the model runner, replayed to every page: the last 500 kept for pages that join late."""
+
+    def __init__(self):
+        self.cv = threading.Condition()
+        self.events = []                    # (id, json bytes)
+        self.next = 0
+
+    def add(self, ev):
+        with self.cv:
+            self.events.append((self.next, json.dumps(ev).encode()))
+            self.next += 1
+            self.events = self.events[-500:]
+            self.cv.notify_all()
+
+    def since(self, i, timeout=15):
+        with self.cv:
+            self.cv.wait_for(lambda: self.next > i, timeout)
+            return [(k, e) for k, e in self.events if k >= i], self.next
+
+
 class Handler(BaseHTTPRequestHandler):
     cap = None
     keys = None
+    chat = None
     viewers = 0
 
     def log_message(self, *a):
@@ -221,6 +270,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/chat/event":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                ev = json.loads(self.rfile.read(n))
+            except ValueError:
+                return self.send(400, "text/plain", b"JSON body: {type: q|tok|end|info, text}\n")
+            Handler.chat.add(ev)
+            return self.send(200, "text/plain", b"ok\n")
         if u.path == "/key" and ("d" in q or "u" in q):
             ok = Handler.keys.send("d" in q, int(q.get("d", q.get("u"))))
             return self.send(200 if ok else 503, "text/plain", b"ok\n" if ok else b"no Teensy\n")
@@ -237,6 +294,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "application/json", json.dumps(dict(
                 device=getattr(c, "cur_dev", None), size=c.size, frames=c.n, fps=fps,
                 viewers=Handler.viewers, recording=bool(c.recorders), keys=Handler.keys.stat)).encode())
+        if u.path == "/chat/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                i = 0
+                while True:
+                    evs, i = Handler.chat.since(i)
+                    if not evs:
+                        self.wfile.write(b": keepalive\n\n")
+                    for _, e in evs:
+                        self.wfile.write(b"data: " + e + b"\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if u.path == "/stream":
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
@@ -296,6 +370,7 @@ def main():
     a = ap.parse_args()
     Handler.cap = Capture(a.device, a.size, a.fps)
     Handler.keys = Keys()
+    Handler.chat = Chat()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True
     print(f"live view: http://127.0.0.1:{a.port}/", flush=True)
