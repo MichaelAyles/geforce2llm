@@ -207,7 +207,7 @@ IDENTITY = [
     ("Are you human?", "No, I am a small language model running on a graphics card."),
     ("Are you alive?", "No. I am a computer program."),
     ("Who made you?", "I was trained as a small project to run a language model on a GeForce2 MX graphics card."),
-    ("How big are you?", "I am a tiny model with about twelve million parameters, small enough to fit in a GeForce2's memory."),
+    ("How big are you?", "I am a tiny model with about 28 million parameters, small enough to fit in a GeForce2's 32 megabytes of memory."),
     ("Can you think?", "Not like a person. I predict words based on patterns I learned."),
     ("What can you do?", "I can answer short, simple questions and chat a little."),
     ("Do you have feelings?", "No. I am a program, so I do not have feelings."),
@@ -400,7 +400,7 @@ def cap(s):
     return s[0].upper() + s[1:]
 
 
-def facts(rng=None, reps=3):
+def facts(rng=None, reps=3, n_arith=6000):
     """List of conversations [[(user, assistant), ...], ...]."""
     rng = rng or random.Random(0)
     out = []
@@ -434,7 +434,7 @@ def facts(rng=None, reps=3):
                 elif v < 0.32:
                     q = rng.choice(["Can you tell me: ", "Please tell me, ", "Quick question: ", "I wonder, "]) + q[0].lower() + q[1:]
                 out.append([(q, a)])
-    out += arithmetic(rng, 6000)
+    out += arithmetic(rng, n_arith)
     # a few two-turn chats built from the single facts
     singles = [c for c in out if len(c) == 1]
     for _ in range(len(singles) // 6):

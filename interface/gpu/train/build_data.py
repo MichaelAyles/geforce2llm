@@ -26,6 +26,7 @@ DATA = os.environ.get("TRAIN_DATA", "/tmp/claude-1000/s/175030371435/scratchpad/
 RAW = os.path.join(DATA, "raw")
 VOCAB = int(os.environ.get("VOCAB", "4096"))
 TOK = os.path.join(DATA, f"tok{VOCAB}")
+SFT_NAME = os.environ.get("SFT_NAME", "sft")      # output prefix of the chat set
 USER, ASSIST = "<|user|>", "<|assistant|>"
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -354,11 +355,16 @@ def encode_conv(sp, conv, uid, aid):
 def cmd_sft():
     import sentencepiece as spm
     from facts import facts
+    from facts_more import more_facts
     sp = spm.SentencePieceProcessor(model_file=TOK + ".model")
     uid, aid = sp.piece_to_id(USER), sp.piece_to_id(ASSIST)
     rng = random.Random(2)
+    more = more_facts(random.Random(5), reps=12, n_arith=40000)
+    r6 = random.Random(6)
+    more += [r6.choice(more) + r6.choice(more) for _ in range(len(more) // 10)]   # some two-turn chats
     sets = {
-        "facts": facts(random.Random(3), reps=10),
+        "facts": facts(random.Random(3), reps=10, n_arith=0),
+        "facts_more": more,
         "wiki_qa": wiki_qa(rng),
         "sciq": sciq(),
         "smoltalk": smoltalk(),
@@ -376,10 +382,10 @@ def cmd_sft():
             t, m = encode_conv(sp, conv, uid, aid)
             T += t
             M += m
-        np.array(T, np.uint16).tofile(os.path.join(DATA, f"sft_{split}.bin"))
-        np.array(M, np.uint8).tofile(os.path.join(DATA, f"sft_{split}_mask.bin"))
-        print(f"sft {split}: {len(part)} conversations, {len(T) / 1e6:.2f} M tokens, {sum(M) / 1e6:.2f} M answer tokens")
-    with open(os.path.join(DATA, "sft_val.jsonl"), "w") as f:
+        np.array(T, np.uint16).tofile(os.path.join(DATA, f"{SFT_NAME}_{split}.bin"))
+        np.array(M, np.uint8).tofile(os.path.join(DATA, f"{SFT_NAME}_{split}_mask.bin"))
+        print(f"{SFT_NAME} {split}: {len(part)} conversations, {len(T) / 1e6:.2f} M tokens, {sum(M) / 1e6:.2f} M answer tokens")
+    with open(os.path.join(DATA, f"{SFT_NAME}_val.jsonl"), "w") as f:
         for k, c in allc[:nval]:
             f.write(json.dumps({"src": k, "conv": c}) + "\n")
 

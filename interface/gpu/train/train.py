@@ -82,6 +82,9 @@ def main():
     ap.add_argument("--dropout", type=float, default=0.0)
     ap.add_argument("--wiki-frac", type=float, default=0.4)
     ap.add_argument("--pre-frac", type=float, default=0.2)
+    ap.add_argument("--sft-frac", type=float, default=0.0,
+                    help="pretrain stage: share of rows drawn from the chat set (loss on answers only)")
+    ap.add_argument("--sft-name", default="sft", help="chat set file prefix: NAME_train.bin, NAME_train_mask.bin, ...")
     ap.add_argument("--qat-from", type=float, default=2.0, help="fraction of --iters after which 8-bit fake quant is on")
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--eval-batches", type=int, default=20)
@@ -108,6 +111,7 @@ def main():
         step0 = ck["step"]
     elif a.init:
         model.load_state_dict(torch.load(a.init, map_location="cpu")["model"])
+    rng = np.random.default_rng(a.seed + step0)       # a resumed run does not replay the first batches
     model.to(dev)
     print(f"params {model.num_params() / 1e6:.2f} M  {margs}", flush=True)
     opt = model.configure_optimizer(a.wd, a.lr, (0.9, 0.95))
@@ -117,13 +121,13 @@ def main():
 
     ts, wiki = Stream("pre_ts.bin"), Stream("pre_wiki.bin")
     pre = [(ts, 1 - a.wiki_frac), (wiki, a.wiki_frac)]
+    sft = Stream(f"{a.sft_name}_train.bin", f"{a.sft_name}_train_mask.bin")
     if a.stage == "pretrain":
-        train_src = pre
+        train_src = [(s, w * (1 - a.sft_frac)) for s, w in pre] + ([(sft, a.sft_frac)] if a.sft_frac > 0 else [])
     else:
-        sft = Stream("sft_train.bin", "sft_train_mask.bin")
         train_src = [(sft, 1 - a.pre_frac), (ts, a.pre_frac * (1 - a.wiki_frac)), (wiki, a.pre_frac * a.wiki_frac)]
     evals = {"ts": [(Stream("pre_val_ts.bin"), 1)], "wiki": [(Stream("pre_val_wiki.bin"), 1)],
-             "sft": [(Stream("sft_val.bin", "sft_val_mask.bin"), 1)]}
+             "sft": [(Stream(f"{a.sft_name}_val.bin", f"{a.sft_name}_val_mask.bin"), 1)]}
 
     import sentencepiece as spm
     sp = spm.SentencePieceProcessor(model_file=os.path.join(DATA, f"tok{a.vocab}.model"))
@@ -185,6 +189,10 @@ def main():
                   + f" qat {QAT['on']} elapsed {(time.time() - t0) / 60:.1f} min", flush=True)
             for q, ans in samples():
                 print(f"   Q: {q}  A: {ans}", flush=True)
+            if not all(math.isfinite(v) for k, v in ev.items() if k != "qat"):
+                print(f"non-finite eval loss at step {it}: not saving, stopping (resume from the last checkpoint)",
+                      flush=True)
+                sys.exit(2)
             if it > step0:
                 save(it, ev)
                 key = "sft" if a.stage == "sft" else "wiki"
