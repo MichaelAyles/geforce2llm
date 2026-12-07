@@ -134,8 +134,17 @@ for fp in b.GetFootprints():
         "desc": fp.GetLibDescription() if hasattr(fp, "GetLibDescription") else "",
     })
 
-json.dump({"bbox": bbox, "board": board_paths, "silk": silk, "art": art, "parts": parts}, open(OUT, "w"))
+# DE0-Nano and AGP card drawn from mech/measurements.yaml, checked against the pads (overlays.py)
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
+import overlays  # noqa: E402
+outline_pts = [(mm(outline.Outline(i).CPoint(k).x), mm(outline.Outline(i).CPoint(k).y))
+               for i in range(outline.OutlineCount()) for k in range(outline.Outline(i).PointCount())]
+ov = overlays.build(b, outline_pts)
+
+json.dump({"bbox": bbox, "board": board_paths, "silk": silk, "art": art, "parts": parts, **ov}, open(OUT, "w"))
 print(len(parts), "footprints;", sum(p["how"] == "jlc" for p in parts), "jlc,",
       sum(p["how"] == "hand" for p in parts), "hand,", sum(p["how"] == "none" for p in parts), "no-bom")
 print("no-bom:", sorted(p["ref"] for p in parts if p["how"] == "none"))
 print("bbox", bbox, "silk", len(silk), "art", len(art))
+for c in ov["checks"]:
+    print(" ", "OK  " if c["ok"] else ("WARN" if c.get("warn") else "FAIL"), c["text"], c["refs"][:8] if c["refs"] else "")

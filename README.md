@@ -42,7 +42,7 @@ The first hardware milestone is deliberately small: read the card's PCI config s
   - `spec/SPEC.md` is the design spec. Start here. `agp_pins.csv` and `de0nano_headers.csv` hold the pin tables.
   - `kicad/` holds the KiCad 10 project, with symbols, footprints and 3D models in `kicad/lib/`. The schematic is generated, so don't edit it by hand.
   - `fab/` is the fab package as ordered: gerbers zip, JLC BOM/CPL, hand-solder list, full BOM, assembly and layer PDFs, DRC/ERC reports. The STEP model and IPC/ODB++ outputs aren't committed; regenerate them with `scripts/fab_export.py`.
-  - `placement/index.html` is an interactive assembly checker. Download it and open it in a browser. Hover any part to see its value, MPN, LCSC number and whether JLC or you fit it. Click to mark it fitted or missing. `placement/build.sh` rebuilds it from the board.
+  - `placement/index.html` is an interactive assembly checker. Download it and open it in a browser. Hover any part to see its value, MPN, LCSC number and whether JLC or you fit it. Click to mark it fitted or missing. It also draws the DE0-Nano (headers, holes, USB end) and the AGP card (fingers, keys, both faces) from `mech/measurements.yaml`, with side views of each card face and a panel of alignment checks against the board's pads and nets. `placement/build.sh` rebuilds it from the board.
   - `mech/` holds every physical measurement with its source, plus test-fit STLs.
   - `refs/` contains the AGP card-edge research and the Nano geometry report.
   - `art/` is the dog artwork that ends up as exposed gold copper on the board.

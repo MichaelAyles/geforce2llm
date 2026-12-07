@@ -101,21 +101,77 @@
   .seg button.on.miss { background: var(--miss); color: #2b0509; }
   .item.hidden { display: none; }
   .legend { color: var(--muted); font-size: 12px; }
+
+  /* overlays: DE0-Nano under the carrier, AGP card through the slot */
+  :root { --nano: #38d6e6; --card: #f07ac0; --finger: #ffcf5a; --finger-lo: #d98a2b; --warn: #ffb547; }
+  svg.nolabels .lbl, svg.nolabels .olbl { display: none; }
+  .ov { pointer-events: none; }
+  .ov .hit { pointer-events: all; fill: rgba(255,255,255,0); cursor: help; }
+  .ov .hit:hover, .ov .hl .hit { fill: rgba(255,255,255,.22); }
+  .olbl { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; text-anchor: middle;
+    dominant-baseline: central; paint-order: stroke; stroke: rgba(0,0,0,.8); stroke-linejoin: round; }
+  .nano-board { fill: var(--nano); fill-opacity: .10; stroke: var(--nano); stroke-width: .3; stroke-dasharray: 1.2 .6; }
+  .nano-hole { fill: none; stroke: var(--nano); stroke-width: .25; }
+  .nano-hdr { fill: #0b2f35; fill-opacity: .55; stroke: var(--nano); stroke-width: .15; }
+  .nano-env { fill: var(--nano); fill-opacity: .06; stroke: var(--nano); stroke-width: .15; stroke-dasharray: .6 .4; }
+  .nano-env.under { stroke-dasharray: .2 .4; }
+  .nano-env.tight { stroke: var(--warn); fill: var(--warn); fill-opacity: .18; }
+  .npin { fill: var(--nano); stroke: #04262b; stroke-width: .06; }
+  .npin.p1 { fill: #ff5a7a; }
+  .bad .npin, .bad .fing { fill: var(--miss) !important; }
+  .card-body { fill: none; stroke: var(--card); stroke-width: .2; stroke-dasharray: 1 .6; }
+  .card-tab { fill: var(--card); fill-opacity: .55; stroke: var(--card); stroke-width: .08; }
+  .fing { fill: var(--finger); }
+  .fing.lo { fill: var(--finger-lo); }
+  .link { stroke: #fff; stroke-width: .25; stroke-dasharray: .8 .5; fill: none; pointer-events: none; }
+  .ov .flash .hit { animation: oflash .9s ease-out 2; }
+  @keyframes oflash { 0% { fill: rgba(255,255,255,.9); } 100% { fill: rgba(255,255,255,.1); } }
+  /* side views */
+  .e-card { fill: #1d5a3a; stroke: #7fc79c; stroke-width: .12; }
+  .e-cardtop { stroke: #7fc79c; stroke-width: .15; stroke-dasharray: 1 .8; fill: none; }
+  .e-carrier { fill: var(--board); fill-opacity: .88; stroke: var(--board-edge); stroke-width: .1; }
+  .e-pad { fill: var(--pad); }
+  .e-pad.bad { fill: var(--miss); }
+  .e-sock { fill: #222; fill-opacity: .8; stroke: #555; stroke-width: .1; }
+  .e-nano { fill: #145c66; fill-opacity: .8; stroke: var(--nano); stroke-width: .1; }
+  .e-env { fill: var(--nano); fill-opacity: .15; stroke: var(--nano); stroke-width: .1; stroke-dasharray: .5 .3; }
+  .e-env.tight { fill: var(--warn); fill-opacity: .4; stroke: var(--warn); stroke-dasharray: none; }
+  .e-pins { fill: #8a8f96; fill-opacity: .35; }
+  .e-dim { stroke: var(--muted); stroke-width: .08; fill: none; }
+  .e-row { fill-opacity: .8; }
+  .e-txt { fill: var(--text); }
+  .e-mut { fill: var(--muted); }
+  .viewseg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-right: 6px; }
+  .viewseg button { border: 0; background: transparent; color: var(--muted); padding: 4px 11px; cursor: pointer; font: inherit; }
+  .viewseg button + button { border-left: 1px solid var(--line); }
+  .viewseg button.on { background: #2b3340; color: var(--text); }
+  /* alignment panel */
+  .checks { border-bottom: 1px solid var(--line); max-height: 42vh; overflow: auto; }
+  .checks summary { padding: 9px 14px; cursor: pointer; font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  .checks .cg { padding: 6px 14px 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .checks .ck { display: grid; grid-template-columns: 18px 1fr; gap: 4px; padding: 3px 14px; font-size: 12px; }
+  .checks .ck .i.ok { color: var(--ok); } .checks .ck .i.warn { color: var(--warn); } .checks .ck .i.fail { color: var(--miss); }
+  .checks .ck a { color: var(--miss); cursor: pointer; text-decoration: underline; margin-right: 4px; }
+  .checks .prov { margin: 6px 14px 10px; padding: 6px 8px; border: 1px solid #5a4a20; border-radius: 6px; background: #2a2414;
+    color: #e8d39a; font-size: 11.5px; }
 </style>
 </head>
 <body>
 <div class="app">
   <div class="main">
     <div class="bar">
-      <h1>geforce2llm carrier: top side</h1>
+      <h1>geforce2llm carrier</h1>
+      <span class="viewseg" id="viewseg"><button data-view="top" class="on">Top</button><button data-view="B" title="Elevation looking at the card's side B (component face)">Card side B</button><button data-view="A" title="Elevation looking at the card's side A (back face)">Card side A</button></span>
       <button class="chip" data-cat="jlc" aria-pressed="true"><span class="dot" style="background:var(--jlc)"></span>JLC placed <span class="n"></span></button>
       <button class="chip" data-cat="hand" aria-pressed="true"><span class="dot" style="background:var(--hand)"></span>Hand fit <span class="n"></span></button>
       <button class="chip" data-cat="none" aria-pressed="true"><span class="dot" style="background:var(--none)"></span>No part / DNP / jumper <span class="n"></span></button>
       <button class="chip" id="labelsChip" aria-pressed="true">Labels</button>
+      <button class="chip topOnly" data-ov="nano" aria-pressed="true"><span class="dot" style="background:var(--nano)"></span>DE0-Nano (under)</button>
+      <button class="chip topOnly" data-ov="card" aria-pressed="true"><span class="dot" style="background:var(--card)"></span>AGP card</button>
     </div>
     <div class="stage" id="stage">
       <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
-      <div class="hint">Hover a part for details · click to cycle: unchecked → fitted ✓ → missing ✗ · scroll to zoom, drag to pan</div>
+      <div class="hint" id="hint">Hover a part for details · click to cycle: unchecked → fitted ✓ → missing ✗ · hover a Nano pin or card finger to see where its net goes · scroll to zoom, drag to pan</div>
       <div class="zoom"><button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button><button id="zfit" title="Fit board">⤢</button></div>
     </div>
   </div>
@@ -135,6 +191,7 @@
       </div>
       <div class="legend">Marks are saved in this browser.</div>
     </div>
+    <details class="checks" id="checks" open><summary id="checksSum">Alignment checks</summary><div id="checksBody"></div></details>
     <div class="list" id="list"></div>
   </aside>
 </div>
@@ -159,11 +216,12 @@
   const [bx, by, bw, bh] = D.bbox;
   const pad = 4;
   let vb = { x: bx - pad, y: by - pad, w: bw + 2 * pad, h: bh + 2 * pad };
-  const fitVB = { ...vb };
+  let fitVB = { ...vb };
   const setVB = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
   setVB();
 
   const root = el('g', {}, svg);
+  let view = 'top', hovered = null;
   D.board.length && el('path', { class: 'outline', d: D.board.join('') }, root);
   D.art.length && el('path', { class: 'art', d: D.art.join('') }, root);
   D.silk.length && el('path', { class: 'bsilk', d: D.silk.join('') }, root);
@@ -256,7 +314,7 @@
   });
   const labelsChip = document.getElementById('labelsChip');
   labelsChip.onclick = () => { const on = labelsChip.getAttribute('aria-pressed') !== 'true';
-    labelsChip.setAttribute('aria-pressed', on); svg.querySelectorAll('.lbl').forEach(t => t.style.display = on ? '' : 'none'); };
+    labelsChip.setAttribute('aria-pressed', on); svg.classList.toggle('nolabels', !on); };
   q.oninput = applyFilter;
   const om = document.getElementById('onlyMiss');
   om.onclick = () => { onlyMiss = !onlyMiss; om.textContent = onlyMiss ? 'Show all' : 'Show missing only'; applyFilter(); };
@@ -303,15 +361,20 @@
   const partOf = t => { const g = t.closest && t.closest('.part'); return g ? byRef[g.dataset.ref] : null; };
   svg.addEventListener('mousemove', ev => {
     if (drag) return;
+    const ok = ovOf(ev.target);
+    if (ok) { if (ok !== hovered) hoverOv(ok); showOvTip(ok, ev); return; }
+    if (hovered) hoverOv(null);
     const p = partOf(ev.target);
     if (p && !p.g.classList.contains('cat-off')) showTip(p, ev); else tip.style.display = 'none';
   });
-  svg.addEventListener('mouseleave', () => tip.style.display = 'none');
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; if (hovered) hoverOv(null); });
 
   // click to cycle mark (ignored if it was a drag)
   const CYCLE = { undefined: 'ok', ok: 'miss', miss: undefined };
   svg.addEventListener('click', ev => {
     if (moved) return;
+    const ok = ovOf(ev.target);
+    if (ok) { if (view !== 'top') focusOv(ok); return; }
     const p = partOf(ev.target); if (!p || p.g.classList.contains('cat-off')) return;
     setMark(p.ref, CYCLE[marks[p.ref]]);
     showTip(p, ev);
@@ -320,12 +383,280 @@
   });
 
   function focusPart(ref) {
+    if (view !== 'top') setView('top');
     const p = byRef[ref];
     const w = Math.max(30, p.bbox[2] * 4), h = w * (vb.h / vb.w);
     vb = { x: p.bbox[0] + p.bbox[2] / 2 - w / 2, y: p.bbox[1] + p.bbox[3] / 2 - h / 2, w, h }; setVB();
     document.querySelectorAll('.item.sel').forEach(i => i.classList.remove('sel')); p.item.classList.add('sel');
     p.g.classList.remove('flash'); void p.g.getBBox(); p.g.classList.add('flash');
     setTimeout(() => p.g.classList.remove('flash'), 1900);
+  }
+
+  // ======================= overlays: DE0-Nano under the carrier, AGP card through the slot
+  // Geometry comes from mech/measurements.yaml via the footprint generators (overlays.py), so these are
+  // drawn independently of the footprints and then checked against the pads actually on the board.
+  const OV = {};            // 'n:0_5' / 'f:B7' -> item
+  const byNet = {};         // net -> keys (signal nets only)
+  const ovG = {}, sideG = el('g', { class: 'ov', style: 'display:none' }, svg);
+  let linkG;
+  const T = F => (x, y) => [F.o[0] + x * F.ex[0] + y * F.ey[0], F.o[1] + x * F.ex[1] + y * F.ey[1]];
+  const pd = pts => 'M' + pts.map(p => p[0].toFixed(3) + ',' + p[1].toFixed(3)).join('L') + 'Z';
+  const rectD = (t, x0, y0, x1, y1) => pd([t(x0, y0), t(x1, y0), t(x1, y1), t(x0, y1)]);
+  const txt = (parent, x, y, s, size, cls, fill) => { const e = el('text', { class: cls || 'olbl', x, y, 'font-size': size,
+    'stroke-width': size * 0.2, fill: fill || '#fff' }, parent); e.textContent = s; return e; };
+  const linkable = n => n && !n.startsWith('unconnected') && n !== 'GND';
+  const xOf = n => (n - 23.5) * D.card.pitch;
+
+  function drawNano() {
+    const N = D.nano, t = T(N.frame), g = ovG.nano = el('g', { class: 'ov' }, svg);
+    el('path', { class: 'nano-board', d: N.outline }, g);
+    for (const e of N.env) {
+      const tight = !e.under && N.gap - e.z[1] < 0.5;
+      el('path', { class: 'nano-env' + (e.under ? ' under' : '') + (tight ? ' tight' : ''), d: e.d }, g);
+      const c = t((e.x[0] + e.x[1]) / 2, (e.y[0] + e.y[1]) / 2);
+      txt(g, c[0], c[1], e.name + (e.under ? ' (underside)' : ` ${e.z[1].toFixed(1)} mm`), 0.9, 'olbl', tight ? 'var(--warn)' : 'var(--nano)');
+    }
+    for (const h of N.holes) el('circle', { class: 'nano-hole', cx: h[0], cy: h[1], r: h[2] }, g);
+    for (const h of N.headers) { el('path', { class: 'nano-hdr', d: h.d }, g); txt(g, h.lx, h.ly, h.label + ' · Nano header', 1.3, 'olbl', 'var(--nano)'); }
+    const [u0, u1] = N.usb;
+    el('path', { d: `M${u0[0]},${u0[1]}L${u1[0]},${u1[1]}`, stroke: 'var(--nano)', 'stroke-width': .35, 'marker-end': 'url(#arr)' }, g);
+    txt(g, (u0[0] + u1[0]) / 2, (u0[1] + u1[1]) / 2 - 1.4, 'USB end', 1.1, 'olbl', 'var(--nano)');
+    const tt = txt(g, N.title[0], N.title[1], 'DE0-Nano, face up under the carrier' + (N.provisional ? ' · PROVISIONAL ' + N.cand : ''), 1.4, 'olbl', 'var(--nano)');
+    tt.style.textAnchor = 'start';
+    for (const p of N.pins) {
+      const k = 'n:' + p.id, pg = el('g', { 'data-o': k, class: (p.ok_pos && p.ok_net !== false) ? '' : 'bad' }, g);
+      const s = 0.64, a = Math.atan2(N.frame.ex[1], N.frame.ex[0]) * 180 / Math.PI;
+      el('rect', { class: 'npin' + (p.pin1 ? ' p1' : ''), x: p.x - s / 2, y: p.y - s / 2, width: s, height: s,
+        transform: `rotate(${a} ${p.x} ${p.y})` }, pg);
+      el('circle', { class: 'hit', cx: p.x, cy: p.y, r: 1.15 }, pg);
+      OV[k] = { ...p, type: 'nano', g: pg, at: [p.x, p.y] };
+      if (linkable(p.net)) (byNet[p.net] = byNet[p.net] || []).push(k);
+    }
+    // pin numbers at the header ends
+    for (const p of N.pins) if ([1, 2, 39, 40].includes(p.n)) {
+      const o = D.nano.pins.find(q => q.h === p.h && q.n === (p.n % 2 ? p.n + 1 : p.n - 1));
+      const dx = p.x - o.x, dy = p.y - o.y, L = Math.hypot(dx, dy) || 1;
+      txt(g, p.x + dx / L * 1.5, p.y + dy / L * 1.5, String(p.n), 0.8, 'olbl', p.n === 1 ? '#ff8aa0' : 'var(--nano)');
+    }
+  }
+
+  function drawCard() {
+    const C = D.card, t = T(C.frame), g = ovG.card = el('g', { class: 'ov' }, svg), h = C.t / 2;
+    el('path', { class: 'card-body', d: rectD(t, C.body[0], -h, C.body[1], h) }, g);
+    // card cross-section at carrier height: the tabs, with the key notches cut out where they reach the carrier
+    for (const [a, b] of C.tabs) {
+      const cuts = C.keys.filter(k => k > a && k < b && C.key_depth > C.carrier.z_bot).map(k => [k - C.key_w / 2, k + C.key_w / 2]);
+      let x = a;
+      for (const [c0, c1] of cuts) { el('path', { class: 'card-tab', d: rectD(t, x, -h, c0, h) }, g); x = c1; }
+      el('path', { class: 'card-tab', d: rectD(t, x, -h, b, h) }, g);
+    }
+    const lab = (x, y, s, size, fill, anchor) => { const p = t(x, y); const e = txt(g, p[0], p[1], s, size, 'olbl', fill); if (anchor) e.style.textAnchor = anchor; };
+    lab(C.body[0] + 1, -2.2, '◂ bracket end of card', 1.1, 'var(--card)', 'start');
+    lab(C.body[1] - 1, -2.2, 'short card ends ▸', 1.1, 'var(--card)', 'end');
+    lab(C.keys[0], -5.3, 'W · 3.3 V key', 0.9, 'var(--card)');
+    lab(C.keys[1], -5.3, '1.5 V key', 0.9, 'var(--card)');
+    lab(-14, -6.6, 'side A · back face', 1.2, 'var(--card)');
+    lab(-14, 6.6, 'side B · component face', 1.2, 'var(--card)');
+    for (const f of C.fingers) {
+      const k = 'f:' + f.id, fg = el('g', { 'data-o': k, class: (f.ok_pos && f.ok_row && f.ok_net) ? '' : 'bad' }, g);
+      const sgn = f.side === 'A' ? -1 : 1, x = f.x, w = C.finger_w / 2;
+      el('path', { class: 'fing' + (f.upper ? '' : ' lo'), d: rectD(t, x - w, sgn * h, x + w, sgn * (h + 0.22)) }, fg);
+      el('path', { class: 'hit', d: rectD(t, x - 0.5, sgn * h, x + 0.5, sgn * 4.0) }, fg);
+      OV[k] = { ...f, type: 'finger', g: fg, at: f.pad ? [f.pad.bx, f.pad.by] : t(x, sgn * h) };
+      if (f.pad && linkable(f.pad.net)) (byNet[f.pad.net] = byNet[f.pad.net] || []).push(k);
+    }
+  }
+
+  // ----- side views (elevation): horizontal = along the card (datum W frame), vertical = height above the card edge
+  function drawSide(side) {
+    while (sideG.firstChild) sideG.firstChild.remove();
+    const C = D.card, N = D.nano, s = side === 'B' ? 1 : -1, X = x => s * x, Y = z => -z;
+    const g = sideG, cz = C.carrier, top = 24;
+    // Nano frame -> board -> card x
+    const tn = T(N.frame), cx = (bx, by) => (bx - C.frame.o[0]) * C.frame.ex[0] + (by - C.frame.o[1]) * C.frame.ex[1];
+    const xr = (x0, y0, x1, y1) => { const xs = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => X(cx(...tn(...p)))); return [Math.min(...xs), Math.max(...xs)]; };
+    const box = (xa, z0, z1, cls, parent) => el('rect', { class: cls, x: xa[0], y: Y(z1), width: xa[1] - xa[0], height: z1 - z0 }, parent || g);
+    const nt = D.card.nano_top;
+    // Nano and sockets (behind the card)
+    const W2 = N.size[0] / 2, H2 = N.size[1] / 2, nx = xr(-W2, -H2, W2, H2);
+    box(nx, nt - N.pcb_t, nt, 'e-nano');
+    for (const h of N.headers) {
+      const hx = xr(...h.box);
+      box(hx, cz.z_bot - D.nano.socket_h, cz.z_bot, 'e-sock');
+      box(hx, nt, nt + 2.5, 'e-sock');
+      box(hx, nt + 2.5, nt + N.header_top, 'e-pins');
+    }
+    for (const e of N.env) {
+      const tight = !e.under && N.gap - e.z[1] < 0.5;
+      const ex = xr(e.x[0], e.y[0], e.x[1], e.y[1]);
+      box(ex, nt + e.z[0], nt + e.z[1], 'e-env' + (tight ? ' tight' : ''));
+      txt(g, (ex[0] + ex[1]) / 2, Y(nt + e.z[1]) - 0.7, e.name + (tight ? ` · ${(N.gap - e.z[1]).toFixed(2)} mm to carrier` : ''), 0.8, 'olbl', tight ? 'var(--warn)' : 'var(--nano)');
+    }
+    txt(g, (nx[0] + nx[1]) / 2, Y(nt - N.pcb_t) + 1.3, 'DE0-Nano (face up) · 2x20 sockets on the carrier underside', 1.1, 'olbl', 'var(--nano)');
+    // card outline with key notches
+    const pts = [[C.body[0], top], [C.body[0], C.body_step]];
+    for (const [a, b] of C.tabs.slice().sort((p, q) => p[0] - q[0])) {
+      pts.push([a, C.body_step], [a, 0]);
+      for (const k of C.keys.filter(k => k > a && k < b).sort((p, q) => p - q)) {
+        const r = C.key_w / 2, zc = C.key_depth - r;
+        pts.push([k - r, 0], [k - r, zc]);
+        for (let i = 1; i < 12; i++) { const th = Math.PI - i * Math.PI / 12; pts.push([k + r * Math.cos(th), zc + r * Math.sin(th)]); }
+        pts.push([k + r, zc], [k + r, 0]);
+      }
+      pts.push([b, 0], [b, C.body_step]);
+    }
+    pts.push([C.body[1], C.body_step], [C.body[1], top]);
+    el('path', { class: 'e-card', d: pd(pts.map(([x, z]) => [X(x), Y(z)])) }, g);
+    el('path', { class: 'e-cardtop', d: `M${X(C.body[0])},${Y(top)}L${X(C.body[1])},${Y(top)}` }, g);
+    txt(g, X((C.tabs[0][0] + C.tabs[0][1]) / 2), Y(top - 3), `MS-8816 card, looking at side ${side} (${side === 'B' ? 'component' : 'back'} face) · pin 1 on the ${s > 0 ? 'left' : 'right'}` +
+      (C.provisional ? ' · PROVISIONAL ' + C.cand : ''), 1.5, 'olbl', '#cfe9d8');
+    txt(g, X(C.body[0]) + s * 6, Y(C.body_step + 3), 'bracket end', 1.1, 'olbl', '#cfe9d8');
+    // fingers of this side
+    const mine = C.fingers.filter(f => f.side === side), fw = C.finger_w / 2, sw = C.stem_w / 2;
+    for (const f of mine) {
+      const k = 'f:' + f.id, fg = el('g', { 'data-o': k, class: (f.ok_pos && f.ok_row && f.ok_net) ? '' : 'bad' }, g);
+      const x0 = Math.min(X(f.x - fw), X(f.x + fw));
+      el('rect', { class: 'fing' + (f.upper ? '' : ' lo'), x: x0, y: Y(f.wide[1]), width: 2 * fw, height: f.wide[1] - f.wide[0] }, fg);
+      el('rect', { class: 'fing' + (f.upper ? '' : ' lo'), x: X(f.x) - sw, y: Y(C.upper[1]), width: 2 * sw, height: C.upper[1] - C.lower[0] }, fg);
+      el('rect', { class: 'hit', x: X(f.x) - 0.5, y: Y(C.upper[1] + 0.6), width: 1, height: C.upper[1] + 0.6 }, fg);
+      OV[k].sg = fg;
+    }
+    // carrier (in front of the card) and its pads on this side
+    const cxr = [X(cz.x[0]), X(cz.x[1])].sort((a, b) => a - b);
+    box(cxr, cz.z_bot, cz.z_top, 'e-carrier');
+    txt(g, cxr[s > 0 ? 1 : 0] - s * 12, Y((cz.z_bot + cz.z_top) / 2), `carrier ${cz.t} mm`, 1.0, 'olbl', '#cfe9d8');
+    for (const f of mine) if (f.pad) {
+      const onTop = f.pad.layer === 'F.Cu', z0 = onTop ? cz.z_top : cz.z_bot - 0.25;
+      const pg = el('g', { 'data-o': 'f:' + f.id }, g);
+      el('rect', { class: 'e-pad' + ((f.ok_pos && f.ok_row && f.ok_net) ? '' : ' bad'), x: X(f.pad.lx) - f.pad.w / 2, y: Y(z0 + 0.25), width: f.pad.w, height: 0.25 }, pg);
+      el('rect', { class: 'hit', x: X(f.pad.lx) - 0.5, y: Y(z0 + 0.25) - 0.3, width: 1, height: 0.85 }, pg);
+    }
+    // pin numbers under the card edge
+    for (const n of [1, 11, 21, 26, 31, 36, 41, 46, 51, 56, 61, 66]) txt(g, X(xOf(n)), Y(-0.9), side + n, 0.75, 'olbl', '#fff');
+    // height ruler
+    const tabX = C.tabs.flat().map(X), rx = Math.min(...tabX, nx[0], nx[1]) - 10;
+    const tick = (z, label, col) => { el('path', { class: 'e-dim', d: `M${rx - 0.8},${Y(z)}L${rx + 0.8},${Y(z)}` }, g);
+      const e = txt(g, rx - 1.3, Y(z), `${label}  ${z.toFixed(2)}`, 0.85, 'olbl', col || 'var(--muted)'); e.style.textAnchor = 'end'; };
+    el('path', { class: 'e-dim', d: `M${rx},${Y(top)}L${rx},${Y(nt - N.pcb_t)}` }, g);
+    el('rect', { class: 'e-row', x: rx + 0.4, y: Y(C.upper[1]), width: 0.7, height: C.upper[1] - C.upper[0], fill: 'var(--finger)' }, g);
+    el('rect', { class: 'e-row', x: rx - 1.1, y: Y(C.lower[1]), width: 0.7, height: C.lower[1] - C.lower[0], fill: 'var(--finger-lo)' }, g);
+    tick(0, 'card edge'); tick(cz.z_bot, 'carrier bottom (B.Cu)', '#cfe9d8'); tick(cz.z_top, 'carrier top (F.Cu)', '#cfe9d8');
+    tick(nt, 'Nano top', 'var(--nano)'); tick(C.body_step, 'card body edge');
+    const rowLbl = (z, label, col) => { const e = txt(g, rx + 1.5, Y(z), label, 0.7, 'olbl', col); e.style.textAnchor = 'start'; };
+    rowLbl((C.upper[0] + C.upper[1]) / 2 + 0.9, `upper row ${C.upper[0]}–${C.upper[1]}`, 'var(--finger)');
+    rowLbl((C.lower[0] + C.lower[1]) / 2 - 0.9, `lower row ${C.lower[0]}–${C.lower[1]}`, 'var(--finger-lo)');
+    txt(g, rx, Y(top) - 1.2, 'mm above card edge', 0.9, 'olbl', 'var(--muted)');
+    // open on the slot: from the ruler to just past the far end of the tab, full height
+    const bb = g.getBBox(), m = 3, x0 = rx - 18, x1 = Math.max(...tabX, nx[0], nx[1]) + 6;
+    return { x: x0, y: bb.y - m, w: x1 - x0, h: bb.height + 2 * m };
+  }
+
+  const ovOf = t => { const e = t.closest && t.closest('[data-o]'); return e ? e.dataset.o : null; };
+  function hoverOv(k) {
+    document.querySelectorAll('.ov .hl').forEach(e => e.classList.remove('hl'));
+    if (linkG) while (linkG.firstChild) linkG.firstChild.remove();
+    hovered = k; if (!k) return;
+    const it = OV[k]; (view === 'top' ? it.g : it.sg || it.g).classList.add('hl');
+    const n = it.type === 'nano' ? it.net : it.pad && it.pad.net;
+    if (view !== 'top' || !linkable(n)) return;
+    for (const o of byNet[n] || []) if (o !== k) {
+      OV[o].g.classList.add('hl');
+      el('path', { class: 'link', d: `M${it.at[0]},${it.at[1]}L${OV[o].at[0]},${OV[o].at[1]}` }, linkG);
+    }
+  }
+  const okTag = (v, yes, no) => v === null || v === undefined ? '' : v ? `<span style="color:var(--ok)">✓ ${yes}</span>` : `<span style="color:var(--miss)">✗ ${no}</span>`;
+  function others(k, n) {
+    return (byNet[n] || []).filter(o => o !== k).map(o => { const q = OV[o];
+      return q.type === 'nano' ? `Nano GPIO-${q.h} pin ${q.n} (${esc(q.signal)}, ${esc(q.fpga)})` : `card ${q.id} (${esc(q.signal)})`; }).join('<br>');
+  }
+  function showOvTip(k, ev) {
+    const it = OV[k]; let head, val, rows;
+    if (it.type === 'nano') {
+      head = `GPIO-${it.h} pin ${it.n}`; val = `${it.signal}${it.fpga ? ' · FPGA ' + it.fpga : ''}`;
+      rows = [['Header', `JP${it.h + 1} on the DE0-Nano, ${it.kind}`],
+        ['Carrier net', esc(it.net || '(none)')],
+        it.expect && ['Expected', `${esc(it.expect)}<br><span style="color:var(--muted)">${esc(it.why || '')}</span>`],
+        ['Checks', [okTag(it.ok_pos, `on its pad (Δ ${it.d} mm)`, `off its pad by ${it.d} mm`), okTag(it.ok_net, 'net', 'net differs')].filter(Boolean).join('<br>')],
+        linkable(it.net) && byNet[it.net] && byNet[it.net].length > 1 && ['Goes to', others(k, it.net)]].filter(Boolean);
+    } else {
+      const P = it.pad;
+      head = `AGP ${it.id}`; val = it.signal;
+      rows = [['Finger', `side ${it.side} (${it.side === 'B' ? 'component' : 'back'} face), ${it.upper ? 'upper' : 'lower'} row: ${(it.wide[0]).toFixed(2)}–${(it.wide[1]).toFixed(2)} mm up`],
+        ['Meets', it.upper ? 'carrier top face (F.Cu)' : 'carrier bottom face (B.Cu)'],
+        ['Carrier pad', P ? `${P.layer}, ${P.w} × ${P.l} mm` : '<span style="color:var(--miss)">none</span>'],
+        ['Net', P ? esc(P.net) : ''],
+        ['Spec', `${esc(it.expect || '(no connection)')} · ${esc(it.treat)}`],
+        ['Checks', [okTag(it.ok_pos, `pad centred on finger (Δ ${it.d} mm)`, 'pad not on the finger'), okTag(it.ok_row, 'pad on the right layer', 'pad on the wrong layer for this row'), okTag(it.ok_net, 'net matches agp_pins.csv', 'net differs from agp_pins.csv')].join('<br>')],
+        P && linkable(P.net) && byNet[P.net] && byNet[P.net].length > 1 && ['Goes to', others(k, P.net)]].filter(Boolean);
+    }
+    tip.innerHTML = `<div class="ref">${esc(head)}</div><div class="val">${esc(val)}</div>
+      <table>${rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>`;
+    tip.style.display = 'block'; moveTip(ev);
+  }
+  function focusOv(k) {
+    if (view !== 'top') setView('top');
+    const it = OV[k], w = 22, h = w * (vb.h / vb.w);
+    vb = { x: it.at[0] - w / 2, y: it.at[1] - h / 2, w, h }; setVB();
+    it.g.classList.remove('flash'); void it.g.getBBox(); it.g.classList.add('flash');
+    setTimeout(() => it.g.classList.remove('flash'), 1900);
+  }
+  const topFit = { ...fitVB }; let sideFit = {};
+  function setView(v) {
+    view = v; hoverOv(null); tip.style.display = 'none';
+    document.querySelectorAll('#viewseg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+    document.querySelectorAll('.topOnly, .chip[data-cat]').forEach(b => b.style.display = v === 'top' ? '' : 'none');
+    root.style.display = v === 'top' ? '' : 'none';
+    for (const k in ovG) ovG[k].style.display = v === 'top' && ovOn[k] ? '' : 'none';
+    linkG.style.display = v === 'top' ? '' : 'none';
+    sideG.style.display = v === 'top' ? 'none' : '';
+    if (v !== 'top') { sideG.style.display = ''; sideFit = drawSide(v); }
+    fitVB = v === 'top' ? { ...topFit } : sideFit; vb = { ...fitVB }; setVB();
+    document.getElementById('hint').textContent = v === 'top'
+      ? 'Hover a part for details · click to cycle: unchecked → fitted ✓ → missing ✗ · hover a Nano pin or card finger to see where its net goes · scroll to zoom, drag to pan'
+      : 'Side view, to scale. Light gold = upper finger row (soldered on the carrier top), dark gold = lower row (carrier bottom). Hover a finger or pad · click to find it on the top view';
+  }
+  const ovOn = { nano: true, card: true };
+
+  function drawChecks() {
+    const body = document.getElementById('checksBody'); body.innerHTML = '';
+    const nOk = D.checks.filter(c => c.ok).length, nW = D.checks.filter(c => !c.ok && c.warn).length, nF = D.checks.length - nOk - nW;
+    document.getElementById('checksSum').innerHTML = `Alignment checks · <span style="color:var(--ok)">${nOk} ✓</span>` +
+      (nW ? ` <span style="color:var(--warn)">${nW} ⚠</span>` : '') + (nF ? ` <span style="color:var(--miss)">${nF} ✗</span>` : '');
+    if (D.nano.provisional || D.card.provisional) {
+      const d = document.createElement('div'); d.className = 'prov';
+      d.innerHTML = `Nano and card are drawn from <b>reference</b> geometry, not measurements: Nano <b>${esc(D.nano.cand || 'measured')}</b>, card <b>${esc(D.card.cand || 'measured')}</b> (mech/measurements.yaml M1–M9). These checks prove the board matches that geometry; offering the real Nano and card up to the board is still the real test.`;
+      body.appendChild(d);
+    }
+    let grp = null;
+    for (const c of D.checks) {
+      if (c.group !== grp) { grp = c.group; const h = document.createElement('div'); h.className = 'cg'; h.textContent = grp; body.appendChild(h); }
+      const r = document.createElement('div'); r.className = 'ck';
+      const cls = c.ok ? 'ok' : c.warn ? 'warn' : 'fail';
+      r.innerHTML = `<span class="i ${cls}">${c.ok ? '✓' : c.warn ? '⚠' : '✗'}</span><span></span>`;
+      r.lastChild.textContent = c.text;
+      if (c.refs && c.refs.length) {
+        const refs = document.createElement('div');
+        for (const id of c.refs) { const a = document.createElement('a'); a.textContent = id;
+          a.onclick = () => focusOv((id.includes('_') ? 'n:' : 'f:') + id); refs.appendChild(a); }
+        r.lastChild.appendChild(refs);
+      }
+      body.appendChild(r);
+    }
+  }
+
+  function OVERLAYS_INIT() {
+    const defs = el('defs', {}, svg);
+    const mk = el('marker', { id: 'arr', viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 4, markerHeight: 4, orient: 'auto-start-reverse' }, defs);
+    el('path', { d: 'M0,0L10,5L0,10Z', fill: 'var(--nano)' }, mk);
+    drawNano(); drawCard();
+    linkG = el('g', { class: 'ov' }, svg);
+    svg.appendChild(sideG);
+    document.querySelectorAll('.chip[data-ov]').forEach(c => c.onclick = () => {
+      const k = c.dataset.ov; ovOn[k] = !ovOn[k]; c.setAttribute('aria-pressed', ovOn[k]);
+      ovG[k].style.display = ovOn[k] ? '' : 'none'; hoverOv(null);
+    });
+    document.querySelectorAll('#viewseg button').forEach(b => b.onclick = () => setView(b.dataset.view));
+    drawChecks();
   }
 
   // zoom / pan
@@ -355,6 +686,7 @@
   document.getElementById('zin').onclick = () => zoomAt(1 / 1.4);
   document.getElementById('zout').onclick = () => zoomAt(1.4);
   document.getElementById('zfit').onclick = () => { vb = { ...fitVB }; setVB(); };
+  OVERLAYS_INIT();
   addEventListener('keydown', ev => { if (ev.target === q) return;
     if (ev.key === '0' || ev.key === 'f') { vb = { ...fitVB }; setVB(); }
     if (ev.key === '/') { ev.preventDefault(); q.focus(); } });
