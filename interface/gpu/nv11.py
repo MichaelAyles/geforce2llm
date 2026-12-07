@@ -1128,6 +1128,13 @@ class Nv11:
             self.mthdf(s, M["VERTEX_POS_3F"], x, y, 0.0)       # position last: emits the vertex
         self.mthd(s, M["VERTEX_BEGIN_END"], 0)
 
+    def extend_push_dma(self, size):
+        """Grow the pushbuffer ctxdma (H_PUSH, based at PUSH_VRAM) to `size` bytes, so command segments kept in VRAM
+        above the ring can be JUMPed to (exec/nv11card.py ResidentNv11Card). The ring itself is unchanged (it still
+        wraps at PUSH_SIZE). Call right after bring_up(), before anything is kicked. UNTESTED on hardware: if PFIFO
+        has cached the old limit, a JUMP past it raises DMA_PUSHER MEM_FAULT (check_errors shows it)."""
+        self.ramin_wr(self.obj[H_PUSH] + 4, size - 1)
+
     # ---- one-call bring-up --------------------------------------------------------------------------------------
     def bring_up(self):
         self.detect()
