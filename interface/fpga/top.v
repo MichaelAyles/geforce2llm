@@ -6,12 +6,17 @@
 //   - "ready" comes 2^25 clocks (~1 s) after reset is released; the host waits for it before config cycles
 //   - the host can hold the card in reset (source bit 73)
 //
-// Host link: In-System Sources and Probes, instance "PCIH" (interface/host/agp.py).
-//   source[31:0]  wdata     source[63:32] addr     source[67:64] be_n    source[71:68] cmd
-//   source[72]    go toggle (flip to start one transaction)            source[73]    hold card in reset
-//   probe[31:0]   rdata     probe[34:32]  status   probe[38:35]  devsel_at        probe[46:39] waits
-//   probe[47]     done toggle  [48] busy  [49] pgood  [50] reset released  [51] ready  [52] INTA#  [53] REQ#
-//   probe[54]     read parity ok  [55] PLL locked  [56] PERR#  [57] SERR#  [63:58] build id
+// Host link: a Virtual JTAG node (jtag_link.v, used by interface/host/agp.py).
+//   source (IR 3, 74 bits): [31:0] wdata  [63:32] addr  [67:64] be_n  [71:68] cmd  [72] go toggle  [73] hold reset
+//   stream (IR 1): 72-bit records {cmd, be_n, addr, wdata}, queued and run back to back by the executor below;
+//                  command 0 (interrupt acknowledge, never used here) is padding and is skipped
+//   probe  (IR 2, 200 bits):
+//     [31:0] rdata  [34:32] status  [38:35] devsel_at  [46:39] waits  [47] done toggle (host transactions only)
+//     [48] busy  [49] pgood  [50] reset released  [51] ready  [52] INTA#  [53] REQ#  [54] read parity ok
+//     [55] PLL locked  [56] PERR#  [57] SERR#  [63:58] build id  [79:64] retries of the last transaction
+//     [95:80] streamed records executed  [111:96] streamed records that ended in a bus error
+//     [112] stream FIFO empty  [113] executor idle  [114] stream FIFO overflowed (sticky)
+//     [199:128] the last streamed record the executor ran
 module top (
     input  wire        CLOCK_50,
     output wire [7:0]  LED,
@@ -33,7 +38,7 @@ module top (
     input  wire        AGP_SERR_N,
     output wire [7:0]  DBG
 );
-    localparam [5:0] BUILD_ID = 6'd1;
+    localparam [5:0] BUILD_ID = 6'd4;
 
     // ---------------------------------------------------------------- clocks: 33.33 MHz logic, forwarded clock 2 ns ahead
     wire [4:0] pll_clk;
@@ -96,32 +101,67 @@ module top (
         clk_fwd (.datain_h(clk_en), .datain_l(1'b0), .outclock(pll_clk[1]), .dataout(AGP_CLK),
                  .aclr(1'b0), .aset(1'b0), .oe(1'b1), .outclocken(1'b1), .sclr(1'b0), .sset(1'b0), .oe_out());
 
-    // ---------------------------------------------------------------- the master
+    // ---------------------------------------------------------------- host link
+    wire [199:0] probe;
+    wire [71:0]  rec_q;
+    wire         rec_empty, ovf_tck;
+    reg          rec_rdreq = 1'b0;
+    jtag_link link (.clk(clk), .src(src), .probe(probe_q), .rec_rdreq(rec_rdreq), .rec_q(rec_q),
+                    .rec_empty(rec_empty), .overflow(ovf_tck));
+    reg [1:0] ovf_s = 0;
+    always @(posedge clk) ovf_s <= {ovf_s[0], ovf_tck};
+
+    // ---------------------------------------------------------------- executor: host transactions and streamed records
     wire        busy, done, rpar_ok;
     wire [2:0]  status;
     wire [31:0] rdata;
     wire [3:0]  devsel_at;
     wire [7:0]  waits;
+    wire [15:0] retries;
+    reg  [71:0] ex_rec = 0;
+    reg         ex_busy = 1'b0, ex_go = 1'b0, host_go = 1'b0, host_pend = 1'b0, host_active = 1'b0;
+    reg  [1:0]  rd_pend = 0;     // FIFO read in flight: q is valid two clocks after rdreq is raised
+    reg  [15:0] ex_cnt = 0, ex_err = 0;
+    reg         done_t = 1'b0;
+    wire        idle = !busy && !ex_busy && !host_active && rd_pend == 0 && !rec_rdreq && !ex_go && !host_go;
+    always @(posedge clk) begin
+        rec_rdreq <= 1'b0; ex_go <= 1'b0; host_go <= 1'b0;
+        rd_pend <= {rd_pend[0], rec_rdreq};
+        if (go) host_pend <= 1'b1;
+        if (rd_pend[1]) begin
+            ex_rec <= rec_q;
+            if (rec_q[71:68] == 4'd0) ex_cnt <= ex_cnt + 1'b1;   // command 0: padding, counted but not run
+            else begin ex_go <= 1'b1; ex_busy <= 1'b1; end
+        end else if (idle && rst_rel) begin
+            // a host transaction waits for the stream to drain (the host flushes before reading anyway)
+            if (!rec_empty) rec_rdreq <= 1'b1;
+            else if (host_pend) begin host_go <= 1'b1; host_pend <= 1'b0; host_active <= 1'b1; end
+        end
+        if (done) begin
+            if (ex_busy) begin
+                ex_busy <= 1'b0; ex_cnt <= ex_cnt + 1'b1;
+                if (status != 3'd0) ex_err <= ex_err + 1'b1;
+            end else begin
+                host_active <= 1'b0; done_t <= ~done_t;
+            end
+        end
+        if (!pg_ok) begin ex_busy <= 1'b0; host_active <= 1'b0; host_pend <= 1'b0; end
+    end
+    wire [71:0] f = ex_busy ? ex_rec : src[71:0];
     pci_host m (
-        .clk(clk), .bus_en(pg_ok), .go(go & rst_rel),
-        .cmd(src[71:68]), .addr(src[63:32]), .be_n(src[67:64]), .wdata(src[31:0]),
+        .clk(clk), .bus_en(pg_ok), .go(ex_go | host_go),
+        .cmd(f[71:68]), .addr(f[63:32]), .be_n(f[67:64]), .wdata(f[31:0]),
         .busy(busy), .done(done), .status(status), .rdata(rdata), .rpar_ok(rpar_ok),
-        .devsel_at(devsel_at), .waits(waits),
+        .devsel_at(devsel_at), .waits(waits), .retries(retries),
         .AD(AGP_AD), .CBE_N(AGP_CBE_N), .PAR(AGP_PAR), .FRAME_N(AGP_FRAME_N), .IRDY_N(AGP_IRDY_N),
         .TRDY_N(AGP_TRDY_N), .DEVSEL_N(AGP_DEVSEL_N), .STOP_N(AGP_STOP_N)
     );
-    reg done_t = 1'b0;
-    always @(posedge clk) if (done) done_t <= ~done_t;
 
-    // ---------------------------------------------------------------- JTAG link
-    wire [63:0] probe = {BUILD_ID, ~AGP_SERR_N, ~AGP_PERR_N, locked, rpar_ok, ~AGP_REQ_N, ~AGP_INTA_N,
-                         ready, rst_rel, pg_ok, busy, done_t, waits, devsel_at, status, rdata};
-    reg [63:0] probe_q = 0;
+    assign probe = {ex_rec, 13'd0, ovf_s[1], !ex_busy && rd_pend == 0, rec_empty, ex_err, ex_cnt,
+                    retries, BUILD_ID, ~AGP_SERR_N, ~AGP_PERR_N, locked, rpar_ok, ~AGP_REQ_N, ~AGP_INTA_N,
+                    ready, rst_rel, pg_ok, busy, done_t, waits, devsel_at, status, rdata};
+    reg [199:0] probe_q = 0;
     always @(posedge clk) probe_q <= probe;
-    altsource_probe #(
-        .sld_auto_instance_index("YES"), .sld_instance_index(0), .instance_id("PCIH"),
-        .probe_width(64), .source_width(74), .source_initial_value("0"), .enable_metastability("NO")
-    ) sp (.probe(probe_q), .source(src));
 
     // ---------------------------------------------------------------- lights
     reg [24:0] hb = 0;

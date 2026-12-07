@@ -156,6 +156,27 @@
   .checks .ck a { color: var(--miss); cursor: pointer; text-decoration: underline; margin-right: 4px; }
   .checks .prov { margin: 6px 14px 10px; padding: 6px 8px; border: 1px solid #5a4a20; border-radius: 6px; background: #2a2414;
     color: #e8d39a; font-size: 11.5px; }
+  /* Teensy cable panel (J3) */
+  .cable { max-height: none; }
+  .cable .cb { padding: 4px 14px 12px; font-size: 12px; }
+  .cable .hdr { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin: 6px 0 2px; }
+  .cable .pin { border: 1px solid var(--line); border-radius: 5px; padding: 3px 2px; text-align: center; line-height: 1.25; cursor: default; }
+  .cable .pin b { display: block; font-size: 11px; }
+  .cable .pin .n { color: var(--muted); font-size: 10px; }
+  .cable .pin .t { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 10.5px; }
+  .cable .pin.p1 { box-shadow: inset 0 0 0 1.5px #ff5a7a; }
+  .cable .pin:hover, .cable tr:hover td { background: #2b3340; }
+  .cable .cap { color: var(--muted); font-size: 10.5px; margin-bottom: 8px; }
+  .cable table { width: 100%; border-collapse: collapse; margin: 4px 0 8px; font-size: 11.5px; }
+  .cable th { text-align: left; color: var(--muted); font-weight: 600; padding: 2px 4px; border-bottom: 1px solid var(--line); }
+  .cable td { padding: 2px 4px; border-bottom: 1px solid #222a35; }
+  .cable td.m { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .cable ul { margin: 4px 0; padding-left: 16px; } .cable li { margin: 3px 0; }
+  .cable .warn { color: var(--warn); }
+  .cable .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  .j3lbl { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; text-anchor: middle; dominant-baseline: central;
+    paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: .18; pointer-events: none; }
+  svg.nolabels .j3lbl { display: none; }
 </style>
 </head>
 <body>
@@ -193,6 +214,7 @@
       </div>
       <div class="legend">Marks are saved in this browser.</div>
     </div>
+    <details class="checks cable" id="cable"><summary>Teensy 4.1 cable · J3 debug header</summary><div id="cableBody"></div></details>
     <details class="checks" id="checks" open><summary id="checksSum">Alignment checks</summary><div id="checksBody"></div></details>
     <div class="list" id="list"></div>
   </aside>
@@ -696,6 +718,64 @@
     document.querySelectorAll('[data-o]').forEach(e => e.classList.toggle('mark', urlMarks.includes(e.dataset.o)));
   }
   OVERLAYS_INIT();
+
+  // ======================= Teensy 4.1 cable on J3 (2x5, 2.54 mm): host link straight into the FPGA, no USB-Blaster.
+  // DBG nets and FPGA pins: fpga/shorttest/nano_nets.csv (ja1_pin1far). D0-D3 sit on GPIO6 bits 16-19 of the Teensy
+  // (pins 19, 18, 14, 15), so one 32-bit store puts a whole nibble out; the control lines are GPIO6 bits 20-23.
+  const J3 = [
+    // J3 pin, net, FPGA pin, signal, direction, Teensy pin, Teensy GPIO, colour
+    [1, 'DBG0', 'PIN_T11', 'D0',    '↔', '19', 'GPIO6.16', '#4fa3ff'],
+    [2, 'DBG1', 'PIN_P9',  'D1',    '↔', '18', 'GPIO6.17', '#4fa3ff'],
+    [3, 'DBG2', 'PIN_N9',  'D2',    '↔', '14', 'GPIO6.18', '#4fa3ff'],
+    [4, 'DBG3', 'PIN_N11', 'D3',    '↔', '15', 'GPIO6.19', '#4fa3ff'],
+    [5, 'DBG4', 'PIN_L15', 'DIR',   'T→F', '40', 'GPIO6.20', '#c58cff'],
+    [6, 'DBG5', 'PIN_L13', 'VALID', 'T→F', '16', 'GPIO6.23', '#c58cff'],
+    [7, 'DBG6', 'PIN_J16', 'CLK',   'T→F', '17', 'GPIO6.22', '#ffcf5a'],
+    [8, 'DBG7', 'PIN_K15', 'READY', 'F→T', '41', 'GPIO6.21', '#5fd38a'],
+    [9, 'GND',  '',        'GND',   '',    'GND', 'next to 13', '#8a8f96'],
+    [10, 'GND', '',        'GND',   '',    'GND', 'next to VIN', '#8a8f96'],
+  ];
+  function drawCable() {
+    const body = document.getElementById('cableBody');
+    const cell = r => `<div class="pin${r[0] === 1 ? ' p1' : ''}" title="J3.${r[0]} ${r[1]}${r[2] ? ' (' + r[2] + ')' : ''} → Teensy ${r[5]}">
+      <span class="n">J3.${r[0]}</span><b style="color:${r[7]}">${r[3]}</b><span class="t">T ${r[5]}</span></div>`;
+    const row = odd => J3.filter(r => (r[0] % 2 === 1) === odd).map(cell).join('');
+    body.innerHTML = `<div class="cb">
+      <div class="hdr">${row(false)}</div><div class="hdr">${row(true)}</div>
+      <div class="cap">Seen from above, as in the Top view: pin 1 (outlined) bottom left, GND pair on the right.
+        <a href="#" id="showJ3">Show J3 on the board</a></div>
+      <table><tr><th>J3</th><th>Net</th><th>FPGA</th><th>Signal</th><th>Dir</th><th>Teensy</th></tr>
+      ${J3.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="m">${r[2].replace('PIN_', '')}</td>
+        <td><span class="dot" style="background:${r[7]}"></span>${r[3]}</td><td>${r[4]}</td>
+        <td><b>${r[5]}</b> <span style="color:var(--muted)">${r[6]}</span></td></tr>`).join('')}</table>
+      <ul>
+        <li><b>Teensy 4.1 pins</b> are all on the side opposite pin 0: VIN, GND, 3.3V, 23 … 13, GND, 41 … 33 from the USB end.
+          Use the two GND pins shown, one to each of J3.9 and J3.10.</li>
+        <li><b>Do not connect</b> Teensy VIN, 5V or 3.3V. Ground only; both boards are powered from their own USB.
+          Both sides are 3.3 V logic and neither is 5 V tolerant.</li>
+        <li>Put a <b>100 Ω resistor in series</b> in each signal wire (Teensy end is fine). It damps ringing on the
+          clock and limits the current if both ends ever drive a data line at once.</li>
+        <li>Keep the cable <b>under ~15 cm</b>. Twist or run the CLK wire next to a GND wire (J3.7 sits beside J3.9 GND).</li>
+        <li>Each DBG line still has its 1k + LED to ground on the carrier: the LEDs will flicker with traffic, which is harmless.</li>
+        <li class="warn">Only plug it into J3 once the FPGA build with the Teensy link is loaded. The current build (4)
+          drives DBG0–7 as status LEDs, so a running Teensy would fight it.</li>
+      </ul>
+      <div class="cap">Link: Teensy clocks 4-bit words on CLK; DIR high = Teensy drives D0–D3 (commands, write data),
+        DIR low = FPGA drives them (read data); VALID frames a word; READY is the FPGA's back-pressure (FIFO has room /
+        read data ready). About 10–12 MB/s at a 25 MHz clock, through the Teensy's 480 Mbit/s USB.</div>
+    </div>`;
+    document.getElementById('showJ3').onclick = e => { e.preventDefault(); focusPart('J3'); };
+    // signal names beside the J3 pads on the board
+    const p = byRef.J3; if (!p) return;
+    const p1 = p.pads.find(d => d.n === '1');
+    for (const d of p.pads) {
+      const r = J3.find(r => String(r[0]) === d.n); if (!r || !d.h) continue;
+      const below = Math.abs(d.h[1] - p1.h[1]) < 0.5;
+      const t = el('text', { class: 'j3lbl', x: d.h[0], y: d.h[1] + (below ? 1.9 : -1.9), 'font-size': 0.85, fill: r[7] }, p.g);
+      t.textContent = { VALID: 'VLD', READY: 'RDY' }[r[3]] || r[3];
+    }
+  }
+  drawCable();
   urlMarks = (HASH.get('mark') || '').split(',').map(s => s.trim()).filter(Boolean)
     .map(id => (/^\d_\d+$/.test(id) ? 'n:' : 'f:') + id).filter(k => OV[k]);
   if (['top', 'A', 'B'].includes(HASH.get('view'))) setView(HASH.get('view'));

@@ -6,6 +6,10 @@
 // edge k. Control decisions therefore use the raw TRDY#/DEVSEL#/STOP# pins, not an extra input register, which
 // keeps the master's reactions on the same clock as a normal PCI agent (IRDY# released the clock after transfer).
 //
+// A retry (STOP# with DEVSEL#, no TRDY#) is repeated here, immediately, up to 65535 times: a target that answers with
+// a delayed transaction (the ROM, the framebuffer) discards the fetched data if the master takes longer than 2^15
+// clocks to come back, so the repeat cannot wait for the PC.
+//
 // status: 0 ok, 1 master abort (no DEVSEL#), 2 retry/disconnect without data, 3 target abort, 4 timeout
 module pci_host (
     input  wire        clk,
@@ -22,6 +26,7 @@ module pci_host (
     output reg         rpar_ok = 1'b0, // read: the card's PAR matched its AD/C/BE#
     output reg  [3:0]  devsel_at = 4'd0, // data-phase clock DEVSEL# was first seen (1 = fast decode)
     output reg  [7:0]  waits = 8'd0,
+    output reg  [15:0] retries = 16'd0, // retries the last transaction needed (repeated in hardware)
     inout  wire [31:0] AD,
     inout  wire [3:0]  CBE_N,
     inout  wire        PAR,
@@ -35,7 +40,8 @@ module pci_host (
     localparam ST_OK = 3'd0, ST_MABORT = 3'd1, ST_RETRY = 3'd2, ST_TABORT = 3'd3, ST_TIMEOUT = 3'd4;
 
     // output registers, one enable per pin so each can sit in its I/O element
-    reg [31:0] ad_q = 0, ad_oe = 0;
+    reg [31:0] ad_q = 0;
+    (* preserve *) reg [31:0] ad_oe = 0;   // one per pin, kept apart so each packs into its I/O element
     reg [3:0]  cbe_q = 0, cbe_oe = 0;
     reg        par_q = 0, par_oe = 0;
     reg        frame_q = 1, irdy_q = 1, frame_oe = 0, irdy_oe = 0;
@@ -59,11 +65,14 @@ module pci_host (
     reg [31:0] wd = 0;
     reg [3:0]  be = 0;
     reg [35:0] rcap = 0;    // AD and C/BE# at the transfer edge, for the read parity check
+    reg [3:0]  l_cmd = 0;
+    reg [31:0] l_addr = 0;
+    reg        again = 1'b0;  // repeat the latched transaction (hardware retry)
 
     always @(posedge clk) begin
         done <= 1'b0;
         if (!bus_en) begin
-            st <= S_IDLE; busy <= 1'b0;
+            st <= S_IDLE; busy <= 1'b0; again <= 1'b0;
             ad_oe <= 0; cbe_oe <= 0; par_oe <= 0; frame_oe <= 0; irdy_oe <= 0;
             frame_q <= 1'b1; irdy_q <= 1'b1;
         end else case (st)
@@ -72,8 +81,13 @@ module pci_host (
                 frame_oe <= 1'b1; irdy_oe <= 1'b1; frame_q <= 1'b1; irdy_q <= 1'b1;
                 ad_oe <= {32{1'b1}}; cbe_oe <= 4'hf; par_oe <= 1'b1;
                 ad_q <= 0; cbe_q <= 0; par_q <= 1'b0;
-                if (go) begin
+                if (again) begin                                // hardware retry: same command again
+                    again <= 1'b0; devsel_at <= 0; waits <= 0;
+                    frame_q <= 1'b0; ad_q <= l_addr; cbe_q <= l_cmd;
+                    st <= S_ADDR;
+                end else if (go) begin
                     busy <= 1'b1; is_wr <= cmd[0]; wd <= wdata; be <= be_n;
+                    l_cmd <= cmd; l_addr <= addr; retries <= 0;
                     devsel_at <= 0; waits <= 0;
                     frame_q <= 1'b0; ad_q <= addr; cbe_q <= cmd;   // address phase
                     st <= S_ADDR;
@@ -110,7 +124,11 @@ module pci_host (
             end
             S_TURN: begin
                 par_q <= 1'b0; par_oe <= 1'b1;
-                busy <= 1'b0; done <= 1'b1;
+                if (status == ST_RETRY && retries != 16'hffff) begin
+                    retries <= retries + 1'b1; again <= 1'b1;   // bus parks for a clock, then the repeat
+                end else begin
+                    busy <= 1'b0; done <= 1'b1;
+                end
                 st <= S_IDLE;
             end
             default: st <= S_IDLE;

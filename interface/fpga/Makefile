@@ -13,7 +13,7 @@ RUN    := $(ENGINE) run --rm $(USEROPT) -e HOME=/tmp -v $(CURDIR):/build$(MNT) -
 # the USB-Blaster node is root-only on the host (docker), so the programmer runs as root with the USB bus mapped in
 RUNUSB := $(ENGINE) run --rm --privileged -v /dev/bus/usb:/dev/bus/usb -v $(CURDIR):/build$(MNT) -w /build $(IMAGE)
 
-output_files/top.sof: top.v pci_host.v top.qsf top.sdc pins.qsf
+output_files/top.sof: top.v pci_host.v jtag_link.v top.qsf top.sdc pins.qsf
 	python3 gen_pins.py
 	$(RUN) quartus_sh --flow compile top
 
