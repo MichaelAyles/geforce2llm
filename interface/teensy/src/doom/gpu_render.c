@@ -31,10 +31,10 @@
 // Resolution. The view is drawn at the full 640x480 (Doom's 320x200 frame scaled 2 x 2.4 to 4:3), and Doom's
 // projection is reproduced: 90 degree horizontal FOV, vertical scale 1.2 x horizontal.
 //
-// Known differences from the software renderer (see the guide): sky columns follow Doom's atan mapping piecewise
-// (8 strips); sprites are not clipped by Doom's drawseg silhouettes but by the painter's order (a sprite reaching
-// below its floor can be covered by a nearer floor); the fuzz effect (spectres, invisibility) is drawn as a dark
-// silhouette; texture heights that are not a power of two tile at the next power of two.
+// Known differences from the software renderer: sky columns follow Doom's atan mapping piecewise (8 strips);
+// sprites are not clipped by Doom's drawseg silhouettes but by the painter's order (a sprite reaching across into a
+// nearer leaf can be covered by that leaf's floor); the fuzz effect (spectres, invisibility) is a speckle of black
+// texels; texture heights that are not a power of two tile at the next power of two.
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -612,8 +612,12 @@ COLD static void upload_all(void)
     uint32_t *pal = (uint32_t *)ubuf;
     for (int c = 0; c < NPALS; c++) {
         for (int i = 0; i < 256; i++) {
-            uint32_t v = c == PAL_FUZZ ? cmap[24 * 256 + i] : cmap[c * 256 + i];
+            uint32_t v = cmap[(c < 34 ? c : 0) * 256 + i];
             pal[i] = (i == TRANSPARENT ? 0u : 0xFF000000u) | v * 0x010101u;
+            // the fuzz effect (spectres, invisibility) darkens the picture behind the sprite, which an indexed
+            // target cannot read back: a speckle of black over ~25% of the sprite's texels instead
+            if (c == PAL_FUZZ)
+                pal[i] = i != TRANSPARENT && (i * 40503u >> 7) % 4 == 0 ? 0xFF000000u : 0;
         }
         j3_burst32(BAR1 + PALS + 1024u * c, pal, 256);
     }
