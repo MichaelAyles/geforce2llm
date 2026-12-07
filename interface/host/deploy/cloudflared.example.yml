@@ -1,0 +1,15 @@
+# cloudflared named-tunnel config for the GeForce2 LLM's public page (same shape as kev-gpt's
+# webchat/demo/deploy/cloudflared-config.example.yml). Copy to ~/.config/geforce2llm/cloudflared.yml and fill in
+# the tunnel id and credentials path that `cloudflared tunnel create geforce2llm` prints. Never commit the copy.
+#
+# Only public_server.py's PUBLIC port goes in here. Never add capture_server.py (8090: Doom keys, unauthenticated
+# chat POST) or public_server.py's private port (8096: the queue, admin, the loop's events).
+
+tunnel: <TUNNEL_ID>
+credentials-file: /home/<you>/.config/geforce2llm/<TUNNEL_ID>.json
+no-autoupdate: true
+
+ingress:
+  - hostname: geforce.mikeayles.com
+    service: http://127.0.0.1:8095
+  - service: http_status:404

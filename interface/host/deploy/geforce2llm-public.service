@@ -1,0 +1,15 @@
+# systemd user unit: public_server.py (the only thing the tunnel reaches). Install:
+#   cp geforce2llm-public.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now geforce2llm-public
+# Edit the paths if the repository lives somewhere else.
+[Unit]
+Description=geforce2llm public server (live frame, transcript, question queue)
+
+[Service]
+WorkingDirectory=%h/Desktop/Projects/geforce2llm/interface
+ExecStart=%h/Desktop/Projects/geforce2llm/interface/.venv/bin/python host/public_server.py --port 8095 --private-port 8096 --upstream http://127.0.0.1:8090
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

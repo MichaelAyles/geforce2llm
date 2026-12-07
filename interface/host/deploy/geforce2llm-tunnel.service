@@ -1,0 +1,15 @@
+# systemd user unit: the cloudflared tunnel for geforce.mikeayles.com, with its own config file (not
+# ~/.cloudflared/config.yml, which on this machine still holds kev-gpt's chat.mikeayles.com -> 127.0.0.1:8090
+# ingress: 8090 here is capture_server.py). Same pattern as cloudflared-fleet.service. Install like
+# geforce2llm-public.service.
+[Unit]
+Description=cloudflared tunnel for geforce.mikeayles.com (public_server.py only)
+After=geforce2llm-public.service
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared tunnel --config %h/.config/geforce2llm/cloudflared.yml run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

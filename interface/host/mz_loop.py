@@ -27,7 +27,6 @@ visible. The working set's labelled map goes to the capture page (POST /layout) 
   --check   card and SimCard in lockstep on the first question; stops at the first differing token id
 """
 import argparse
-import itertools
 import sys
 import time
 from pathlib import Path
@@ -39,6 +38,7 @@ sys.path.insert(0, str(HERE.parent / "gpu" / "exec"))
 
 import mz_calib  # noqa: E402  (first: the simulator's gpu_model)
 from ask_loop import QUESTIONS, post  # noqa: E402
+import chat_queue  # noqa: E402
 
 
 def post_layout(server, comp, label, cfg):
@@ -65,6 +65,8 @@ def main():
     ap.add_argument("--sim", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--once", action="store_true", help="each question once, then exit")
+    ap.add_argument("--queue", action="store_true", help="visitors' questions first, from public_server.py's "
+                    "queue at --server (its private port); the own list fills in when nobody is waiting")
     ap.add_argument("--model", default="minueza", choices=["minueza", "q12"])
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--seed", type=int, default=None)
@@ -146,7 +148,7 @@ def main():
             from run import Runner as R_
             ref = R_(SimCard(), comp, tok)
             ref.load()
-        for q in (questions if a.once else itertools.cycle(questions)):
+        for q in chat_queue.questions(questions, a.server if a.queue else None, once=a.once):
             post(a.server, {"type": "q", "text": q})
             ids = tok.chat(q)
             out, shown, n = list(ids), "", 0
