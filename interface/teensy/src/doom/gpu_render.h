@@ -17,7 +17,8 @@ void gpu_resume(void);              // after gpu_shutdown: the GPU path again (t
 void gpu_level_setup(void);         // P_SetupLevel, after the level's BSP is loaded
 void gpu_view_begin(void);          // R_RenderPlayerView, before the BSP walk
 void gpu_visit_subsector(int num);  // R_Subsector: visible subsectors, front to back
-void gpu_view_end(void);            // R_RenderPlayerView, after the BSP walk: draws the view
+void gpu_view_end(void);
+int *gpu_node_bbox(int node, int side);   // R_RenderBSPNode: box of the floor area under a node child (fixed_t)            // R_RenderPlayerView, after the BSP walk: draws the view
 
 void gpu_frame(const uint8_t *screen);   // DG_DrawFrame: Doom's 320x200 screen as the overlay, kick, flip
 

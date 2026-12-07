@@ -44,6 +44,15 @@
 #include "gpu_render.h"
 #include "doom_platform.h"
 #include "j3link.h"
+#if defined(__arm__) && defined(TEENSYDUINO)
+#define NV11_INIT_SECTION __attribute__((section(".progmem")))     // 24 KB of tables: flash, not RAM1
+#define COLD __attribute__((section(".flashmem"), noinline))         // run-once code: flash, not ITCM
+#define WARM __attribute__((section(".flashmem")))                    // per-frame code: flash (cached), so the
+                                                                      // Doom zone keeps its share of RAM1
+#else
+#define COLD
+#define WARM
+#endif
 #include "nv11_init.h"
 #include "font8x16.h"
 
@@ -68,7 +77,8 @@ void R_GpuTextureInfo(int texnum, int *w, int *h, int *patchcount);
 void R_GpuTexturePatch(int texnum, int i, int *lump, int *ox, int *oy);
 
 int dg_gpu_active;
-int gpu_debug;                          // bit 0: no walls, 1: no floors/ceilings, 2: no sprites (tests)
+int gpu_debug;
+uint32_t gpu_sky_polys;                // sky polygons drawn (tests)                          // bit 0: no walls, 1: no floors/ceilings, 2: no sprites (tests)
 gpu_stats_t gpu_stats;
 
 // ---------------------------------------------------------------- the card
@@ -147,7 +157,7 @@ static void (*wait_hook)(void);
 
 // ---------------------------------------------------------------- pushbuffer
 
-#define PB_MAX 4096
+#define PB_MAX 1024
 static uint32_t pb[PB_MAX];
 static int pbn;
 static uint32_t ring_cur;               // ring dword where pb[0] goes
@@ -182,7 +192,7 @@ static void kick(void)
 
 static uint32_t rd(uint32_t a) { return j3_mem_read(a, 4); }
 
-static void report_errors(const char *why)
+COLD static void report_errors(const char *why)
 {
     uint32_t pf = rd(R_PFIFO_INTR), pg = rd(R_PGRAPH_INTR);
     gpu_log("@GPU %s: GET %05lX PUT %05lX REF %lu (want %lu) PFIFO_INTR %08lX DMA_STATE %08lX PGRAPH_INTR %08lX "
@@ -193,7 +203,7 @@ static void report_errors(const char *why)
 }
 
 // wait until the pusher has fetched everything (GET == PUT); 0 on timeout
-static int wait_get(uint32_t timeout_us)
+WARM static int wait_get(uint32_t timeout_us)
 {
     uint32_t t0 = gpu_micros();
     while (rd(R_USER_GET) != ring_put * 4) {
@@ -206,7 +216,7 @@ static int wait_get(uint32_t timeout_us)
 }
 
 // Ring full: kick, wait for the pusher to reach PUT, JUMP back to the start (past the SKIPS NOPs). nv11.py _wrap.
-static void ring_wrap(void)
+WARM static void ring_wrap(void)
 {
     kick();
     if (!wait_get(500000)) {
@@ -239,7 +249,7 @@ static inline void m1(uint32_t mthd, uint32_t v)
     p[1] = v;
 }
 
-static void mn(uint32_t mthd, int n, const uint32_t *v)
+WARM static void mn(uint32_t mthd, int n, const uint32_t *v)
 {
     uint32_t *p = pb_need(1 + n);
     p[0] = ((uint32_t)n << 18) | mthd;
@@ -253,7 +263,7 @@ static uint32_t st_toff, st_tfmt, st_pal;
 static int st_comb, st_atest, st_rect;
 static uint32_t st_rt;
 
-static void state_reset(void)
+WARM static void state_reset(void)
 {
     prim_open = 0;
     st_toff = st_tfmt = st_pal = st_rt = 0xFFFFFFFFu;
@@ -268,7 +278,7 @@ static inline void prim_close(void)
     }
 }
 
-static void set_comb(int mode, uint32_t color)
+WARM static void set_comb(int mode, uint32_t color)
 {
     if (mode == st_comb && mode != COMB_CONST)
         return;
@@ -291,7 +301,7 @@ static void set_comb(int mode, uint32_t color)
 }
 
 // alpha test: 0 off, 1 GREATER 0 (palette alpha: index 255 transparent), 2 LESS 255 (overlay: alpha = index)
-static void set_atest(int mode)
+WARM static void set_atest(int mode)
 {
     if (mode == st_atest)
         return;
@@ -308,7 +318,7 @@ static void set_atest(int mode)
     st_atest = mode;
 }
 
-static void set_tex(uint32_t off, uint32_t fmt)
+WARM static void set_tex(uint32_t off, uint32_t fmt)
 {
     if (off == st_toff && fmt == st_tfmt)
         return;
@@ -322,7 +332,7 @@ static void set_tex(uint32_t off, uint32_t fmt)
     gpu_stats.state++;
 }
 
-static void set_pal(int level)
+WARM static void set_pal(int level)
 {
     uint32_t off = PALS + 1024u * (uint32_t)level;
     if (off == st_pal)
@@ -334,7 +344,7 @@ static void set_pal(int level)
 
 // I8_RECT surfaces (overlay, status strip): always re-sent, so the texture cache never serves an old copy of a
 // surface the Teensy has rewritten since (the texture-cache rule from gpu/exec)
-static void bind_rect(uint32_t off, int w, int h, int pitch)
+WARM static void bind_rect(uint32_t off, int w, int h, int pitch)
 {
     prim_close();
     int lw = 0, lh = 0;
@@ -348,14 +358,14 @@ static void bind_rect(uint32_t off, int w, int h, int pitch)
     st_tfmt = TF(lw, lh, FMT_I8_RECT, WRAP_CLAMP);
 }
 
-static void set_scissor(int x, int y, int w, int h)
+WARM static void set_scissor(int x, int y, int w, int h)
 {
     prim_close();
     uint32_t v[2] = {((uint32_t)w << 16) | (uint32_t)x, ((uint32_t)h << 16) | (uint32_t)y};
     mn(M_RT_HORIZ, 2, v);
 }
 
-static void set_target(uint32_t off)
+WARM static void set_target(uint32_t off)
 {
     prim_close();
     for (int i = 0; i < 6; i++)                 // Mesa: "nv11 seems to get sad" without these
@@ -382,7 +392,7 @@ static inline void vtx(float s, float t, float X, float Y, float W)
     p[7] = fbits(W);
 }
 
-static void screen_quad(float x0, float y0, float x1, float y1, float s0, float t0, float s1, float t1)
+WARM static void screen_quad(float x0, float y0, float x1, float y1, float s0, float t0, float s1, float t1)
 {
     prim_close();
     m1(M_BEGIN_END, PRIM_QUADS);
@@ -400,7 +410,7 @@ typedef struct { uint32_t off; uint8_t lw, lh; uint16_t w, h; } gtex_t;
 static gtex_t *gt_wall, *gt_flat, *gt_sprite;
 static uint32_t vram_next;
 
-static int replay_init(void)
+COLD static int replay_init(void)
 {
     uint32_t saved[8] = {0};
     const uint32_t *op = nv11_init_ops;
@@ -472,7 +482,7 @@ static int replay_init(void)
 }
 
 // the fixed state every draw relies on (init_3d leaves texturing off)
-static void static_state(void)
+COLD static void static_state(void)
 {
     state_reset();
     m1(M_TEX_FILTER, 0x11000000);               // NEAREST, NEAREST
@@ -484,7 +494,7 @@ static void static_state(void)
     set_atest(0);
 }
 
-static int bring_up(void)
+COLD static int bring_up(void)
 {
     if (!replay_init())
         return 0;
@@ -517,7 +527,7 @@ static uint8_t *ubuf, *sbuf;                  // 64 KB each, from the zone while
 #define UMAX 65536
 
 // a POT INDEX8 image (row-major, (1<<lw) x (1<<lh)) into VRAM, swizzled; returns its offset (128-byte aligned)
-static uint32_t upload_index8(const uint8_t *lin, int lw, int lh)
+COLD static uint32_t upload_index8(const uint8_t *lin, int lw, int lh)
 {
     int W = 1 << lw, H = 1 << lh;
     for (int y = 0; y < H; y++)
@@ -540,7 +550,7 @@ static uint32_t upload_index8(const uint8_t *lin, int lw, int lh)
     return off;
 }
 
-static int log2up(int v)
+COLD static int log2up(int v)
 {
     int l = 0;
     while ((1 << l) < v)
@@ -549,7 +559,7 @@ static int log2up(int v)
 }
 
 // patch columns into an image (vanilla: topdelta absolute), clipped to w x h
-static void draw_patch(uint8_t *img, int stride, int w, int h, const patch_t *p, int ox, int oy)
+COLD static void draw_patch(uint8_t *img, int stride, int w, int h, const patch_t *p, int ox, int oy)
 {
     int pw = SHORT(p->width);
     for (int c = 0; c < pw; c++) {
@@ -569,7 +579,7 @@ static void draw_patch(uint8_t *img, int stride, int w, int h, const patch_t *p,
 }
 
 // repeat the w x h corner over the whole POT image (Doom tiles walls)
-static void tile(uint8_t *img, int w, int h, int W, int H)
+COLD static void tile(uint8_t *img, int w, int h, int W, int H)
 {
     for (int y = 0; y < h; y++)
         for (int x = w; x < W; x++)
@@ -578,7 +588,7 @@ static void tile(uint8_t *img, int w, int h, int W, int H)
         memcpy(img + y * W, img + (y % h) * W, W);
 }
 
-static void upload_all(void)
+COLD static void upload_all(void)
 {
     uint32_t t0 = gpu_micros();
     gpu_stats.upload_bytes = 0;
@@ -645,7 +655,7 @@ static void upload_all(void)
             (unsigned long)TEX_BASE, (unsigned long)vram_next, (unsigned long)gpu_stats.upload_ms);
 }
 
-static void clear_vram(uint32_t off, uint32_t bytes, uint8_t v)
+COLD static void clear_vram(uint32_t off, uint32_t bytes, uint8_t v)
 {
     static uint32_t z[256];
     for (int i = 0; i < 256; i++)
@@ -657,7 +667,7 @@ static void clear_vram(uint32_t off, uint32_t bytes, uint8_t v)
 static int back;                        // buffer being drawn: 0 FB0, 1 FB1
 static uint32_t frame_no;
 
-int gpu_init(void)
+COLD int gpu_init(void)
 {
     uint32_t t0 = gpu_micros();
     if (!bring_up()) {
@@ -679,13 +689,13 @@ int gpu_init(void)
     return 0;
 }
 
-void gpu_shutdown(void)
+COLD void gpu_shutdown(void)
 {
     dg_gpu_active = 0;
     j3_mem_write32(R_PCRTC_START, FB0);
 }
 
-void gpu_resume(void)
+COLD void gpu_resume(void)
 {
     dg_video_tex_base = BAR1 + OVL;
     dg_video_mode = DG_VIDEO_TEXTURE;
@@ -700,7 +710,10 @@ static int16_t *ss_parent;
 static int16_t *visited;
 static int nvisited;
 
-void gpu_level_setup(void)
+static int16_t (*node_box)[2][4];      // per node child: bounding box of the floor area below it (BOXTOP.. order)
+static void level_boxes(void);
+
+COLD void gpu_level_setup(void)
 {
     node_parent = Z_Malloc(sizeof(int16_t) * (numnodes ? numnodes : 1), PU_LEVEL, NULL);
     ss_parent = Z_Malloc(sizeof(int16_t) * numsubsectors, PU_LEVEL, NULL);
@@ -718,6 +731,7 @@ void gpu_level_setup(void)
                 node_parent[ch] = (int16_t)(i << 1 | c);
         }
     nvisited = 0;
+    level_boxes();
 }
 
 // ---------------------------------------------------------------- view
@@ -823,7 +837,7 @@ static void emit(const vtx_t *v, int n, float ss, float ts)
         m1(M_BEGIN_END, 0);
 }
 
-static void bind_gtex(const gtex_t *g, int wrap)
+WARM static void bind_gtex(const gtex_t *g, int wrap)
 {
     set_tex(g->off, TF(g->lw, g->lh, FMT_INDEX8, wrap));
 }
@@ -832,7 +846,7 @@ static void bind_gtex(const gtex_t *g, int wrap)
 
 #define SKY_STRIPS 8
 
-static void sky_tc(float px, float py, float *s, float *t)
+WARM static void sky_tc(float px, float py, float *s, float *t)
 {
     float cx = (float)centerx;
     float xd = px * 0.5f - (float)viewwindowx;
@@ -842,7 +856,7 @@ static void sky_tc(float px, float py, float *s, float *t)
     *t = (100.0f + (yd - (float)centery) * (320.0f / (float)scaledviewwidth)) / 128.0f;
 }
 
-static void emit_sky(vtx_t *v, int n)
+WARM static void emit_sky(vtx_t *v, int n)
 {
     if (n < 3 || skytexture < 0 || !gt_wall[skytexture].off)
         return;
@@ -877,10 +891,13 @@ static void emit_sky(vtx_t *v, int n)
         for (int i = 0; i < m; i++) {
             float s, t;
             sky_tc(p[i].d, p[i].l, &s, &t);
+            if (gpu_debug & 32)
+                gpu_log("sky %d: %.1f %.1f  st %.3f %.3f  tex %d off %x", k, p[i].d, p[i].l, s, t, skytexture, gt_wall[skytexture].off);
             vtx(s, t, p[i].d, p[i].l, 1);
         }
         m1(M_BEGIN_END, 0);
         gpu_stats.polys++;
+        gpu_sky_polys++;
     }
 }
 
@@ -888,7 +905,7 @@ static void emit_sky(vtx_t *v, int n)
 
 typedef struct { float x, y; } p2_t;
 
-static int clip2(const p2_t *in, int n, p2_t *out, float px, float py, float dx, float dy, int keep_neg)
+WARM static int clip2(const p2_t *in, int n, p2_t *out, float px, float py, float dx, float dy, int keep_neg)
 {
     int m = 0;
     for (int i = 0; i < n; i++) {
@@ -909,7 +926,7 @@ static int clip2(const p2_t *in, int n, p2_t *out, float px, float py, float dx,
 }
 
 // the subsector's convex polygon: the root's box cut by every partition on the way down and by its own segs
-static int carve(int ss, p2_t *out)
+WARM static int carve(int ss, p2_t *out)
 {
     p2_t a[MAXV], b[MAXV];
     int n;
@@ -949,6 +966,58 @@ static int carve(int ss, p2_t *out)
     return n;
 }
 
+// Doom's node boxes bound the segs below a node, and R_RenderBSPNode skips a child whose box is hidden. A
+// subsector whose segs are all out of view (or face away) is then never visited, although its floor can be in full
+// view: the software renderer fills that floor from the visplanes of other walls, but this renderer draws floors per
+// subsector. So in GPU mode the walk tests boxes around the subsectors' floor polygons instead (gpu_node_bbox).
+COLD static void level_boxes(void)
+{
+    node_box = numnodes ? Z_Malloc(sizeof(*node_box) * numnodes, PU_LEVEL, NULL) : NULL;
+    for (int i = 0; i < numnodes; i++)              // children come before their parents in the node list
+        for (int c = 0; c < 2; c++) {
+            unsigned ch = nodes[i].children[c];
+            int16_t *b = node_box[i][c];
+            if (ch & NF_SUBSECTOR) {
+                p2_t poly[MAXV];
+                int n = carve(ch & ~NF_SUBSECTOR, poly);
+                float t = -1e9f, bo = 1e9f, l = 1e9f, r = -1e9f;
+                for (int k = 0; k < n; k++) {
+                    t = GMAX(t, poly[k].y);
+                    bo = GMIN(bo, poly[k].y);
+                    l = GMIN(l, poly[k].x);
+                    r = GMAX(r, poly[k].x);
+                }
+                if (n < 3) {                        // nothing: Doom's own box
+                    b[BOXTOP] = nodes[i].bbox[c][BOXTOP] >> FRACBITS;
+                    b[BOXBOTTOM] = nodes[i].bbox[c][BOXBOTTOM] >> FRACBITS;
+                    b[BOXLEFT] = nodes[i].bbox[c][BOXLEFT] >> FRACBITS;
+                    b[BOXRIGHT] = nodes[i].bbox[c][BOXRIGHT] >> FRACBITS;
+                } else {
+                    b[BOXTOP] = (int16_t)ceilf(t + 1);
+                    b[BOXBOTTOM] = (int16_t)floorf(bo - 1);
+                    b[BOXLEFT] = (int16_t)floorf(l - 1);
+                    b[BOXRIGHT] = (int16_t)ceilf(r + 1);
+                }
+            } else {
+                const int16_t *x = node_box[ch][0], *y = node_box[ch][1];
+                b[BOXTOP] = GMAX(x[BOXTOP], y[BOXTOP]);
+                b[BOXBOTTOM] = GMIN(x[BOXBOTTOM], y[BOXBOTTOM]);
+                b[BOXLEFT] = GMIN(x[BOXLEFT], y[BOXLEFT]);
+                b[BOXRIGHT] = GMAX(x[BOXRIGHT], y[BOXRIGHT]);
+            }
+        }
+}
+
+WARM int *gpu_node_bbox(int node, int side)
+{
+    static fixed_t box[4];
+    if (!node_box)
+        return nodes[node].bbox[side];
+    for (int k = 0; k < 4; k++)
+        box[k] = (fixed_t)node_box[node][side][k] << FRACBITS;
+    return box;
+}
+
 #ifndef __arm__
 void gpu_dump_carve(const char *path)
 {
@@ -961,6 +1030,12 @@ void gpu_dump_carve(const char *path)
             fprintf(f, " %.1f %.1f", poly[i].x, poly[i].y);
         fprintf(f, "\n");
     }
+    for (int ss = 0; ss < numsubsectors; ss++)
+        for (int i = 0; i < subsectors[ss].numlines; i++) {
+            const seg_t *sg = &segs[subsectors[ss].firstline + i];
+            fprintf(f, "seg %d %.1f %.1f %.1f %.1f %d\n", ss, fx2f(sg->v1->x), fx2f(sg->v1->y), fx2f(sg->v2->x),
+                    fx2f(sg->v2->y), (int)(sg->frontsector - sectors));
+        }
     fprintf(f, "view %f %f %f %f\n", v_x, v_y, v_cos, v_sin);
     for (int i = 0; i < nvisited; i++)
         fprintf(f, "visited %d\n", visited[i]);
@@ -968,7 +1043,7 @@ void gpu_dump_carve(const char *path)
 }
 #endif
 
-static void draw_plane(const p2_t *poly, int n, fixed_t height, int pic, int lightlevel)
+WARM static void draw_plane(const p2_t *poly, int n, fixed_t height, int pic, int lightlevel)
 {
     vtx_t v[MAXV], w[MAXV], tmp[MAXV];
     float h = fx2f(height) - v_z;
@@ -1032,7 +1107,7 @@ static void draw_plane(const p2_t *poly, int n, fixed_t height, int pic, int lig
 typedef struct { float d, l, u; } wp_t;     // a wall end in view space, with its texture column
 
 // one wall piece between world heights zb..zt, texture top at world height T (row = T - z)
-static void wall_piece(const wp_t *a, const wp_t *b, int texnum, float zb, float zt, float T, int lightnum, int masked)
+WARM static void wall_piece(const wp_t *a, const wp_t *b, int texnum, float zb, float zt, float T, int lightnum, int masked)
 {
     if (zt <= zb || texnum <= 0 || texnum >= numtextures)
         return;
@@ -1085,7 +1160,21 @@ static void wall_piece(const wp_t *a, const wp_t *b, int texnum, float zb, float
     }
 }
 
-static void draw_seg(const seg_t *sg)
+// Above a wall whose front sector has a sky ceiling, Doom shows sky all the way up (the ceiling visplane is marked
+// from the wall's top): a sky "wall" from z to far above, in screen-space sky coordinates
+WARM static void sky_above(const wp_t *a, const wp_t *b, float z)
+{
+    vtx_t v[MAXV], tmp[MAXV];
+    float h0 = z - v_z, h1 = h0 + 32768;
+    v[0] = (vtx_t){a->d, a->l, h0, 0, 0};
+    v[1] = (vtx_t){b->d, b->l, h0, 0, 0};
+    v[2] = (vtx_t){b->d, b->l, h1, 0, 0};
+    v[3] = (vtx_t){a->d, a->l, h1, 0, 0};
+    int n = frustum(v, 4, tmp);
+    emit_sky(v, n);
+}
+
+WARM static void draw_seg(const seg_t *sg)
 {
     float x1 = fx2f(sg->v1->x), y1 = fx2f(sg->v1->y), x2 = fx2f(sg->v2->x), y2 = fx2f(sg->v2->y);
     // the front (right) side faces us?
@@ -1116,11 +1205,15 @@ static void draw_seg(const seg_t *sg)
         float T = (line->flags & ML_DONTPEGBOTTOM) ? bottom + fx2f(textureheight[side->midtexture]) : top;
         if (side->midtexture)
             wall_piece(&a, &b, tex, bottom, top, T + row, lightnum, 0);
+        if (front->ceilingpic == skyflatnum)
+            sky_above(&a, &b, top);
         return;
     }
     float high = fx2f(backs->ceilingheight), low = fx2f(backs->floorheight);
     if (front->ceilingpic == skyflatnum && backs->ceilingpic == skyflatnum)
         top = high;                              // Doom's hack for height changes in outdoor areas
+    if (front->ceilingpic == skyflatnum)
+        sky_above(&a, &b, top);
     if (high < top && side->toptexture) {
         float T = (line->flags & ML_DONTPEGTOP) ? top : high + fx2f(textureheight[side->toptexture]);
         wall_piece(&a, &b, texturetranslation[side->toptexture], high > bottom ? high : bottom, top, T + row,
@@ -1147,7 +1240,7 @@ typedef struct { const vissprite_t *vis; uint64_t key; float d; } spr_t;
 static spr_t sprs[MAXVISSPRITES];
 static int nsprs;
 
-static void draw_sprite_quad(const vtx_t *q, const gtex_t *g, int level)
+WARM static void draw_sprite_quad(const vtx_t *q, const gtex_t *g, int level)
 {
     vtx_t v[MAXV], tmp[MAXV];
     memcpy(v, q, sizeof(vtx_t) * 4);
@@ -1161,7 +1254,7 @@ static void draw_sprite_quad(const vtx_t *q, const gtex_t *g, int level)
     gpu_stats.sprites++;
 }
 
-static void draw_sprite(const spr_t *sp)
+WARM static void draw_sprite(const spr_t *sp)
 {
     const vissprite_t *vis = sp->vis;
     const gtex_t *g = &gt_sprite[vis->patch];
@@ -1182,7 +1275,7 @@ static void draw_sprite(const spr_t *sp)
 }
 
 // a leaf's place in the front-to-back BSP order from this viewpoint: its path from the root, 0 = the viewer's side
-static uint64_t ss_key(int ss)
+WARM static uint64_t ss_key(int ss)
 {
     uint8_t bits[64];
     int depth = 0;
@@ -1197,7 +1290,7 @@ static uint64_t ss_key(int ss)
     return k;
 }
 
-static int spr_cmp(const void *a, const void *b)
+WARM static int spr_cmp(const void *a, const void *b)
 {
     const spr_t *x = a, *y = b;
     if (x->key != y->key)
@@ -1205,7 +1298,7 @@ static int spr_cmp(const void *a, const void *b)
     return x->d > y->d ? -1 : x->d < y->d;
 }
 
-static void draw_subsector(int ss)
+WARM static void draw_subsector(int ss)
 {
     const subsector_t *sub = &subsectors[ss];
     const sector_t *sec = sub->sector;
@@ -1218,7 +1311,7 @@ static void draw_subsector(int ss)
         if (n >= 3)
             draw_plane(poly, n, sec->floorheight, sec->floorpic, sec->lightlevel);
     }
-    if (sec->ceilingheight > viewz) {
+    if (sec->ceilingheight > viewz || sec->ceilingpic == skyflatnum) {     // Doom draws a sky ceiling from below too
         if (n < 0)
             n = carve(ss, poly);
         if (n >= 3)
@@ -1231,7 +1324,7 @@ walls:
     gpu_stats.subsectors++;
 }
 
-static void draw_psprites(void)
+WARM static void draw_psprites(void)
 {
     int lightnum = (viewplayer->mo->subsector->sector->lightlevel >> LIGHTSEGSHIFT) + extralight;
     lighttable_t **lights = scalelight[clampi(lightnum, 0, LIGHTLEVELS - 1)];
@@ -1277,7 +1370,7 @@ static void draw_psprites(void)
 static int frame_open;
 static uint32_t frame_t0;
 
-static void frame_begin(void)
+WARM static void frame_begin(void)
 {
     if (frame_open)
         return;
@@ -1288,7 +1381,7 @@ static void frame_begin(void)
     set_target(back ? FB1 : FB0);
 }
 
-void gpu_view_end(void)
+WARM void gpu_view_end(void)
 {
     if (!gpu_ok)
         return;
@@ -1356,7 +1449,7 @@ void gpu_view_end(void)
 
 static int strip_on;
 
-static uint8_t nearest(int r, int g, int b)
+COLD static uint8_t nearest(int r, int g, int b)
 {
     int best = 0, bd = 1 << 30;
     for (int i = 0; i < 256; i++) {
@@ -1372,7 +1465,7 @@ static uint8_t nearest(int r, int g, int b)
     return (uint8_t)best;
 }
 
-void gpu_set_status(const char *line0, const char *line1)
+COLD void gpu_set_status(const char *line0, const char *line1)
 {
     strip_on = line0 != NULL;
     if (!strip_on)
@@ -1403,7 +1496,7 @@ void gpu_set_status(const char *line0, const char *line1)
 
 // ---------------------------------------------------------------- the frame
 
-static void recover(void)
+COLD static void recover(void)
 {
     gpu_stats.resets++;
     gpu_log("@GPU bringing the card up again (reset %lu)", (unsigned long)gpu_stats.resets);
@@ -1412,7 +1505,7 @@ static void recover(void)
         dg_video_invalidate();
 }
 
-void gpu_frame(const uint8_t *screen)
+WARM void gpu_frame(const uint8_t *screen)
 {
     if (!gpu_ok) {
         recover();

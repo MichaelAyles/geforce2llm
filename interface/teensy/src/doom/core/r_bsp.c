@@ -586,7 +586,12 @@ void R_RenderBSPNode (int bspnum)
     R_RenderBSPNode (bsp->children[side]); 
 
     // Possibly divide back space.
-    if (R_CheckBBox (bsp->bbox[side^1]))	
+#ifdef DOOM_GPU
+    // geforce2llm: the GeForce path tests the box of the floor area, not of the segs (gpu_render.c level_boxes)
+    if (R_CheckBBox (dg_gpu_active ? gpu_node_bbox (bspnum, side^1) : bsp->bbox[side^1]))
+#else
+    if (R_CheckBBox (bsp->bbox[side^1]))
+#endif	
 	R_RenderBSPNode (bsp->children[side^1]);
 }
 

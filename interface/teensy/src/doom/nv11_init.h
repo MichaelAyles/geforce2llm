@@ -17,7 +17,11 @@ enum { NV11_OP_END = 0, NV11_OP_WR = 1, NV11_OP_RD = 2, NV11_OP_RMW = 3, NV11_OP
 #define NV11_H_VRAM           0x80000014u
 #define NV11_H_NOTIFY         0x80000015u
 
-static const uint32_t nv11_init_ops[] = {
+#ifndef NV11_INIT_SECTION
+#define NV11_INIT_SECTION       // gpu_render.c puts the tables in flash on the Teensy
+#endif
+
+static const uint32_t nv11_init_ops[] NV11_INIT_SECTION = {
       NV11_OP_CHECKID, 0x00000000, 0x00000000, 0x00000000,
            NV11_OP_WR, 0xE0000140, 0x00000000, 0x00000000,
          NV11_OP_SAVE, 0xE0000200, 0x00000000, 0x00000000,
@@ -1023,7 +1027,7 @@ static const uint32_t nv11_init_ops[] = {
     NV11_OP_WAIT_IDLE, 0x00000424, 0x00000001, 0x00000000,
           NV11_OP_END, 0x00000000, 0x00000000, 0x00000000,
 };
-static const uint32_t nv11_init_data[] = {
+static const uint32_t nv11_init_data[] NV11_INIT_SECTION = {
     0x01FFFFFF, 0x00000000, 0x01FFFFFF, 0x00000000, 0x01FFFFFF, 0x00000000, 0x01FFFFFF, 0x00000000,
     0x01FFFFFF, 0x00000000, 0x01FFFFFF, 0x00000000, 0x01FFFFFF, 0x00000000, 0x01FFFFFF, 0x00000000,
     0x00000000, 0x00118700, 0x25F92AD9, 0xF5DE0830, 0x00000000, 0x00000000, 0x00000000, 0x00000000,

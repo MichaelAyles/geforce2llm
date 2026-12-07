@@ -200,14 +200,18 @@ def main():
         f"#define NV11_H_VRAM           0x{nv11.H_VRAM:08X}u",
         f"#define NV11_H_NOTIFY         0x{nv11.H_NOTIFY:08X}u",
         "",
-        "static const uint32_t nv11_init_ops[] = {",
+        "#ifndef NV11_INIT_SECTION",
+        "#define NV11_INIT_SECTION       // gpu_render.c puts the tables in flash on the Teensy",
+        "#endif",
+        "",
+        "static const uint32_t nv11_init_ops[] NV11_INIT_SECTION = {",
     ]
     for i in range(0, len(words), 4):
         w = words[i:i + 4]
         lines.append(f"    {NAMES[w[0]]:>9s}_, 0x{w[1]:08X}, 0x{w[2]:08X}, 0x{w[3]:08X},".replace(
             f"{NAMES[w[0]]}_", f"NV11_OP_{NAMES[w[0]]}"))
     lines.append("};")
-    lines.append("static const uint32_t nv11_init_data[] = {")
+    lines.append("static const uint32_t nv11_init_data[] NV11_INIT_SECTION = {")
     for i in range(0, len(data), 8):
         lines.append("    " + " ".join(f"0x{v:08X}," for v in data[i:i + 8]))
     lines.append("};")

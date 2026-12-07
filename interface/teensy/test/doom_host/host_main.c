@@ -213,15 +213,20 @@ void DG_DrawFrame(void)
         extern int gpu_debug;
         if (getenv("GPU_DEBUG"))
             gpu_debug = atoi(getenv("GPU_DEBUG"));
-        if (gpu_init())
+        if (gpu_debug & 64) ; else if (gpu_init())
             printf("host: gpu_init failed: software renderer\n");
     }
-    if (dg_gpu_active && getenv("GPU_CARVE") && frame_no + 1 == atoi(getenv("GPU_CARVE"))) {
+    if (getenv("GPU_CARVE") && frame_no + 1 == atoi(getenv("GPU_CARVE"))) {
         extern void gpu_dump_carve(const char *);
         char p[512]; snprintf(p, sizeof p, "%s/carve.txt", outdir); gpu_dump_carve(p);
     }
     if (dg_gpu_active) {
         uint64_t px = nvf_stats.pixels;
+        extern uint32_t gpu_sky_polys;
+        static uint32_t sky0;
+        if (gpu_sky_polys != sky0 && getenv("GPU_SKY"))
+            printf("host: frame %d: %u sky polygons\n", frame_no + 1, gpu_sky_polys - sky0);
+        sky0 = gpu_sky_polys;
         gpu_frame(I_VideoBuffer);
         if (csv)
             fprintf(csv, "#gpu,%d,%u,%u,%u,%u,%u,%u,%llu\n", frame_no + 1, gpu_stats.dwords, gpu_stats.ovl_dwords,
