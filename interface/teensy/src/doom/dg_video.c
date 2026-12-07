@@ -12,6 +12,7 @@
 #include <string.h>
 #include "doom_platform.h"
 #include "j3link.h"
+#include "font8x16.h"
 
 #define SRC_W 320
 #define SRC_H 200
@@ -112,4 +113,40 @@ void dg_video_frame(const uint8_t *screen)
     }
     dg_video_stats.frames++;
     dg_video_stats.dwords_total += dg_video_stats.dwords;
+}
+
+// Status text in the band under the picture (2x mode: rows 440-479), drawn with an 8x16 font: 80 characters a line,
+// two lines. Colours are looked up in Doom's current palette (nearest to the RGB asked for), so the text stays
+// readable whatever palette is loaded; it is redrawn whenever it is called, so a palette change is picked up on
+// the next call. Each pixel row of the line goes out as one burst (160 dwords).
+static uint8_t nearest(uint8_t r, uint8_t g, uint8_t b)
+{
+    int best = 0, bd = 1 << 30;
+    for (int i = 0; i < 256; i++) {
+        int dr = dg_palette[3 * i] - r, dg = dg_palette[3 * i + 1] - g, db = dg_palette[3 * i + 2] - b;
+        int d = dr * dr + dg * dg + db * db;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return (uint8_t)best;
+}
+
+void dg_video_text(int line, const char *text, uint8_t r, uint8_t g, uint8_t b)
+{
+    if (dg_video_mode != DG_VIDEO_2X2 || line < 0 || line > 1) return;
+    const int top = (DG_FB_HEIGHT + 2 * SRC_H) / 2;          // first row under the picture: 440
+    const int y0 = top + 3 + 19 * line;
+    const uint8_t fg = nearest(r, g, b), bg = nearest(0, 0, 0);
+    static uint32_t row[DG_FB_PITCH / 4];
+    uint8_t *px = (uint8_t *)row;
+    for (int y = 0; y < 16; y++) {
+        memset(px, bg, DG_FB_PITCH);
+        const char *c = text;
+        for (int col = 0; col < DG_FB_PITCH / 8 && *c; col++, c++) {
+            uint8_t ch = (uint8_t)*c;
+            uint8_t bits = (ch >= 32 && ch < 127) ? font8x16[ch - 32][y] : 0;
+            for (int x = 0; x < 8; x++)
+                if (bits & (0x80 >> x)) px[8 * col + x] = fg;
+        }
+        j3_burst32(DG_FB_BASE + (uint32_t)(y0 + y) * DG_FB_PITCH, row, DG_FB_PITCH / 4);
+    }
 }

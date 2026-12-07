@@ -112,6 +112,8 @@ DMAMEM static uint8_t zone_mem[DOOM_ZONE_RAM2_KB * 1024] __attribute__((aligned(
 static bool stats_on = true;
 static uint32_t stat_t0, stat_frames;
 static uint64_t stat_dwords;
+// the status lines under the picture (dg_video_text), once a second
+static uint32_t ov_t0, ov_frames, ov_dwords, ov_send_us;
 
 // ---------------------------------------------------------------- LED
 
@@ -449,12 +451,44 @@ void DG_Init(void)
     }
     digitalWriteFast(LED_BUILTIN, 1);
     dg_video_init();
-    stat_t0 = millis();
+    stat_t0 = ov_t0 = millis();
+}
+
+static void overlay(uint32_t now)
+{
+    uint32_t dt = now - ov_t0;
+    if (dt < 1000) return;
+    char l0[96], l1[96];
+    uint32_t fps10 = ov_frames * 10000u / dt;
+    uint32_t dw = ov_frames ? ov_dwords / ov_frames : 0;
+    uint32_t kdps = (uint32_t)((uint64_t)ov_dwords * 1000u / dt / 1000u);         // thousand dwords a second
+    uint32_t busy = ov_send_us / (dt * 10u);                                      // % of the time spent sending
+    j3_stats_t s;
+    j3_stats(&s);
+    int locked, peak, freeb, largest;
+    Z_Stats(&locked, &peak, &freeb, &largest);
+    uint32_t up = now / 1000;
+    snprintf(l0, sizeof l0, " GeForce2 MX <- FPGA <- Teensy 4.1 | %lu.%lu fps | %lu dw/frame | %lu.%02lu M dw/s",
+             (unsigned long)(fps10 / 10), (unsigned long)(fps10 % 10), (unsigned long)dw,
+             (unsigned long)(kdps / 1000), (unsigned long)(kdps % 1000 / 10));
+    snprintf(l1, sizeof l1, " link %lu frames, %lu waits | sending %lu%% | zone %d/%dK peak %dK | %02lu:%02lu:%02lu",
+             (unsigned long)s.frames, (unsigned long)s.ready_timeouts, (unsigned long)busy, locked / 1024,
+             (locked + freeb) / 1024, peak / 1024, (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60),
+             (unsigned long)(up % 60));
+    dg_video_text(0, l0, 255, 255, 255);
+    dg_video_text(1, l1, 255, 220, 64);
+    ov_t0 = now;
+    ov_frames = ov_dwords = ov_send_us = 0;
 }
 
 void DG_DrawFrame(void)
 {
+    uint32_t us0 = micros();
     dg_video_frame(I_VideoBuffer);
+    ov_send_us += micros() - us0;
+    ov_frames++;
+    ov_dwords += dg_video_stats.dwords;
+    overlay(millis());
     stat_frames++;
     stat_dwords += dg_video_stats.dwords;
     uint32_t now = millis();

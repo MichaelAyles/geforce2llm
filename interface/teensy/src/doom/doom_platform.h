@@ -67,6 +67,8 @@ extern int dg_video_mode;    // DG_VIDEO_*, from DOOM_VIDEO_MODE
 void dg_video_init(void);                       // clear the whole framebuffer to colour 0, forget the last frame
 void dg_video_frame(const uint8_t *screen);     // load the palette if it changed, send the changed pixels
 void dg_video_invalidate(void);                 // send every pixel next frame
+// a line (0 or 1) of status text under the picture, in the palette colour nearest to r,g,b (2x mode only)
+void dg_video_text(int line, const char *text, uint8_t r, uint8_t g, uint8_t b);
 
 #ifdef __cplusplus
 }
