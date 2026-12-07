@@ -16,6 +16,17 @@ grab) and nothing else has to open the device. grab.py uses this server when it 
   /chat/stream           server-sent events: the chat feed the page shows under the video
   POST /chat/event       JSON {"type": "q"|"tok"|"end"|"info", "text": ...} from the model runner
   /key?d=CODE / ?u=CODE  a Doom key pressed / released (the page sends these): to the Teensy's Doom firmware
+  POST /layout           JSON layout map of the scanout window from the model runner (compiler_mz.layout_map):
+                         {model, screen: {w, h}, regions: [{name, addr, x, y, w, h, descr, group}]}; kept in
+                         ~/.cache/geforce2llm/layout.json across restarts
+  GET /layout            that map, plus "video": where the screen lands in the capture frame
+
+Memory map overlay ("memory map" on the page): the layout's regions drawn over the video as outlined boxes with
+labels and a hover tooltip (name, VRAM address, description). Screen pixels map to capture pixels by
+--map ax,bx,ay,by (capture_x = ax x + bx, capture_y = ay y + by), measured from a test pattern for VBE 145h
+1600x1200 through the HDMI converter: no letterbox, rows fill the 1080 lines, columns stretch 1.2271x (the right
+~36 screen columns are cropped). The overlay is an SVG whose viewBox is the capture frame with the same
+contain-fit as the video, so it stays registered when the window resizes.
 
 Keys: with "keys to Doom" ticked, keys pressed on the page go to the Teensy as real press/release events, in
 Doom's key codes (teensy/src/doom, protocol as host/doom_keys.py). The Teensy's serial port is opened on the first
@@ -38,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import grab  # noqa: E402
 
 KEY_IDLE_S = 20
+LAYOUT_FILE = Path.home() / ".cache" / "geforce2llm" / "layout.json"
 
 
 class Keys:
@@ -102,7 +114,14 @@ PAGE = b"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>GeForce2 capture</title>
 <style>
 html,body{margin:0;height:100%;background:#111;color:#bbb;font:13px system-ui,sans-serif}
-#v{position:absolute;left:0;right:0;top:0;width:100%;height:calc(64% - 12px);object-fit:contain}
+#v,#ov{position:absolute;left:0;right:0;top:0;width:100%;height:calc(64% - 12px);object-fit:contain}
+#ov{pointer-events:none;display:none} body.map #ov{display:block}
+#ov rect{fill:transparent;stroke-width:1.5;pointer-events:all;cursor:crosshair}
+#ov rect:hover{fill:rgba(255,255,255,.18);stroke-width:3}
+#ov text{font:13px ui-monospace,monospace;paint-order:stroke;stroke:#000;stroke-width:3px;pointer-events:none}
+#tip{position:fixed;display:none;max-width:420px;padding:6px 8px;background:rgba(20,20,20,.95);color:#eee;
+     border:1px solid #555;font:12px ui-monospace,monospace;pointer-events:none;z-index:5;white-space:pre-wrap}
+#m{position:absolute;right:130px;bottom:0;height:24px;line-height:24px;user-select:none}
 #c{position:absolute;left:0;right:0;top:64%;bottom:24px;overflow-y:auto;padding:8px 14px;background:#151515;
    border-top:1px solid #2a2a2a;font:15px ui-monospace,monospace;color:#ddd}
 #c .q{color:#8ab4f8;margin-top:10px} #c .q:before{content:"> "}
@@ -114,8 +133,11 @@ a{color:#8ab4f8}
 body.keys #v{outline:2px solid #4a8;outline-offset:-2px}
 </style></head><body>
 <img id="v" src="/stream" alt="capture">
+<svg id="ov" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+<div id="tip"></div>
 <div id="c"><div class="i">chat: answers appear here as the card produces them, token by token</div></div>
 <div id="s">connecting...</div>
+<label id="m"><input type="checkbox" id="mc"> memory map</label>
 <label id="k"><input type="checkbox" id="kc"> keys to Doom</label>
 <script>
 const s = document.getElementById('s'), v = document.getElementById('v');
@@ -176,6 +198,49 @@ function chatEvent(e) {
 }
 const es = new EventSource('/chat/stream');
 es.onmessage = m => chatEvent(JSON.parse(m.data));
+
+// memory map overlay: the layout the model runner posted (GET /layout), drawn in capture-frame coordinates
+const ov = document.getElementById('ov'), tip = document.getElementById('tip'), mc = document.getElementById('mc');
+const GROUP = {vector: '#4dd0e1', attention: '#ffd54f', logits: '#f06292', products: '#81c784', cache: '#e0e0e0'};
+const SVGNS = 'http://www.w3.org/2000/svg';
+let layoutStamp = null;
+function el(n, a) { const e = document.createElementNS(SVGNS, n); for (const k in a) e.setAttribute(k, a[k]); return e; }
+async function loadLayout() {
+  let L;
+  try { L = await (await fetch('/layout')).json(); } catch (e) { return; }
+  if (!L.regions || L.stamp === layoutStamp) return;
+  layoutStamp = L.stamp;
+  const [ax, bx, ay, by] = L.video.map;
+  ov.replaceChildren();
+  // the screen's outline, then big regions first so small ones stay on top (hover reaches them)
+  ov.appendChild(el('rect', {x: bx, y: by, width: ax * L.screen.w, height: ay * L.screen.h, stroke: '#666',
+                             'stroke-dasharray': '6 4', style: 'pointer-events:none'}));
+  const regs = L.regions.slice().sort((a, b) => b.w * b.h - a.w * a.h);
+  for (const r of regs) {
+    const X = ax * r.x + bx, Y = ay * r.y + by, W = Math.max(ax * r.w, 2), H = Math.max(ay * r.h, 2);
+    const c = GROUP[r.group] || '#fff';
+    const rc = el('rect', {x: X, y: Y, width: W, height: H, stroke: c});
+    if (r.group === 'products' && r.name !== 'products') rc.setAttribute('stroke-dasharray', '4 3');
+    rc.onmousemove = e => {
+      tip.style.display = 'block';
+      tip.style.left = Math.min(e.clientX + 14, innerWidth - 440) + 'px';
+      tip.style.top = Math.min(e.clientY + 14, innerHeight - 90) + 'px';
+      tip.textContent = `${r.name}\nVRAM 0x${r.addr.toString(16).padStart(7, '0')}  ${r.w} x ${r.h} at (${r.x}, ${r.y})` +
+                        `\n${r.descr}`;
+    };
+    rc.onmouseleave = () => { tip.style.display = 'none'; };
+    rc.onclick = () => v.onclick();
+    ov.appendChild(rc);
+    const sub = r.group === 'products' && r.name !== 'products';
+    if (!sub && H >= 12 && W >= 60) {
+      const t = el('text', {x: X + 4, y: Y + 13, fill: c}); t.textContent = r.name; ov.appendChild(t);
+    }
+  }
+  if (L.model) { const t = el('text', {x: bx + 6, y: by + ay * L.screen.h - 8, fill: '#aaa'});
+                 t.textContent = L.model + ': working set, live'; ov.appendChild(t); }
+}
+mc.onchange = () => { document.body.classList.toggle('map', mc.checked); if (mc.checked) loadLayout(); mc.blur(); };
+setInterval(() => { if (mc.checked) loadLayout(); }, 5000);
 </script></body></html>"""
 
 
@@ -255,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
     keys = None
     chat = None
     viewers = 0
+    layout = None
+    vmap = [1.2271, 0.2, 0.8996, 0.4]
 
     def log_message(self, *a):
         pass
@@ -278,6 +345,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, "text/plain", b"JSON body: {type: q|tok|end|info, text}\n")
             Handler.chat.add(ev)
             return self.send(200, "text/plain", b"ok\n")
+        if u.path == "/layout":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                lay = json.loads(self.rfile.read(n))
+                assert isinstance(lay.get("regions"), list)
+            except (ValueError, AssertionError, AttributeError):
+                return self.send(400, "text/plain", b"JSON body: {screen: {w, h}, regions: [...]}\n")
+            lay["stamp"] = time.time()
+            Handler.layout = lay
+            try:
+                LAYOUT_FILE.parent.mkdir(parents=True, exist_ok=True)
+                LAYOUT_FILE.write_text(json.dumps(lay))
+            except OSError:
+                pass
+            return self.send(200, "text/plain", f"{len(lay['regions'])} regions\n".encode())
         if u.path == "/key" and ("d" in q or "u" in q):
             ok = Handler.keys.send("d" in q, int(q.get("d", q.get("u"))))
             return self.send(200 if ok else 503, "text/plain", b"ok\n" if ok else b"no Teensy\n")
@@ -289,6 +371,11 @@ class Handler(BaseHTTPRequestHandler):
         c = self.cap
         if u.path == "/":
             return self.send(200, "text/html; charset=utf-8", PAGE)
+        if u.path == "/layout":
+            lay = dict(Handler.layout or {})
+            ax, bx, ay, by = Handler.vmap
+            lay["video"] = dict(size=c.size, map=[ax, bx, ay, by])
+            return self.send(200, "application/json", json.dumps(lay).encode())
         if u.path == "/status":
             fps = (len(c.times) - 1) / (c.times[-1] - c.times[0]) if len(c.times) > 1 else 0.0
             return self.send(200, "application/json", json.dumps(dict(
@@ -367,7 +454,14 @@ def main():
     ap.add_argument("--device")
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--map", default="1.2271,0.2,0.8996,0.4",
+                    help="screen -> capture pixels: ax,bx,ay,by (capture_x = ax x + bx, capture_y = ay y + by)")
     a = ap.parse_args()
+    Handler.vmap = [float(v) for v in a.map.split(",")]
+    try:
+        Handler.layout = json.loads(LAYOUT_FILE.read_text())
+    except (OSError, ValueError):
+        Handler.layout = None
     Handler.cap = Capture(a.device, a.size, a.fps)
     Handler.keys = Keys()
     Handler.chat = Chat()

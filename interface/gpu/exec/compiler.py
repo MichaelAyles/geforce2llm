@@ -84,16 +84,18 @@ class Shelf:
     128-byte aligned (TEX_OFFSET must be: measured, texalign.py); the pitch 640 = 5 x 128 keeps every row of a
     surface aligned too."""
 
-    def __init__(self, base=WS_BASE, pitch=WS_PITCH, max_rows=WS_ROWS):
+    def __init__(self, base=WS_BASE, pitch=WS_PITCH, max_rows=WS_ROWS, width=None):
+        """width: the bytes of each row used (default: the pitch)"""
         self.y = 0
         self.rows = 0
         self.x = 0
         self.items = []
         self.base, self.pitch, self.max_rows = base, pitch, max_rows
+        self.width = width or pitch
 
     def alloc(self, name, wpx, h):
         wal = (wpx + 31) // 32 * 32
-        if self.x + wal > self.pitch // 4 or h > self.rows and self.x > 0:
+        if self.x + wal > self.width // 4 or h > self.rows and self.x > 0:
             self.y += self.rows
             self.x, self.rows = 0, 0
         img = Img(name, self.x, self.y, wpx, h, self.base, self.pitch)
@@ -281,13 +283,22 @@ class Vec:
 
 
 class Compiler:
-    def __init__(self, gm, cfg):
+    def __init__(self, gm, cfg, pitch=WS_PITCH):
+        """pitch: the working set's row stride (default 640; e.g. 1664 to show it in a 1600 x 1200 mode, whose
+        scanout pitch is 1664 there): the layout itself stays 640 bytes wide"""
         self.gm, self.cfg, self.hw = gm, cfg, gm.hw
         c = cfg
         assert c.head_size == 8 and c.kv_dim == 32 and c.dim % 4 == 0, "layout written for stories260K"
-        self.RT, self.RT8, self.TEX = RT_WS, RT_WS8, TEX_WS
-        self.mem = ConstMem()
-        self.ws = Shelf()
+        assert pitch % 128 == 0 and pitch >= WS_PITCH
+        self.pitch = pitch
+        if pitch == WS_PITCH:
+            self.RT, self.RT8, self.TEX = RT_WS, RT_WS8, TEX_WS
+        else:
+            self.RT = Target(WS_BASE, pitch, WS_PITCH // 4, WS_ROWS)
+            self.RT8 = Target(WS_BASE, pitch, WS_PITCH, WS_ROWS, "B8")
+            self.TEX = Tex(WS_BASE, pitch, WS_PITCH // 4, WS_ROWS)
+        self.mem = ConstMem(WS_BASE + pitch * WS_ROWS)
+        self.ws = Shelf(WS_BASE, pitch, WS_ROWS, WS_PITCH)
         self._layout()
         self._constants()
         self.programs = {}
@@ -535,8 +546,8 @@ class Compiler:
         self.emit(f"{name} square", prog_mul(T0.m("hb"), T0.m("hb"), g, "U8"), [q], (self.TEX, None))
         pl = log2i(npad // 4) if npad >= 4 else 0
         ra = self.v["rq"]
-        bufA = Img("rA", ra.x, ra.y, 8, 1)
-        bufB = Img("rB", ra.x + 8, ra.y, 4, 1)
+        bufA = Img("rA", ra.x, ra.y, 8, 1, WS_BASE, self.pitch)
+        bufB = Img("rB", ra.x + 8, ra.y, 4, 1, WS_BASE, self.pitch)
         lanes, w = self.tree_px(name, [(sq.x, sq.y)], npad // 4, 1, ops[:pl], "U8", (bufA, bufB))
         rr = self.v["rr"]
         s = self.finish(name, lanes[0], 1, ops[pl:], "U8", (rr.x + 1, rr.y), (rr.x, rr.y))
@@ -865,7 +876,7 @@ class Compiler:
         (KV cache and padding = 128, i.e. S8 zero)."""
         for Tp in [1 << i for i in range(log2i(self.cfg.seq_len) + 1)]:
             self.compile(Tp)                      # creates every palette and constant vector
-        ws = np.zeros((WS_ROWS, WS_PITCH), np.uint8)
+        ws = np.zeros((WS_ROWS, self.pitch), np.uint8)
         for img in (self.K, self.V):
             ws[img.y:img.y + img.h, 4 * img.x:4 * (img.x + img.w)] = 128
         sw = self.v["sw"]

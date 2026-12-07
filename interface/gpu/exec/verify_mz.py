@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Minueza-32M-Chat through SimCard (compiler_mz's passes, executed per pixel) beside the simulator's own forward
+"""Minueza-32M-Chat (or --model q12) through SimCard (compiler_mz's passes, executed per pixel) beside the simulator's own forward
 pass (gpu/sim/gpu_model.py, calibrated by mz_calib.py): the generated tokens and every recorded intermediate site
 must agree bit for bit.
 
-  python3 verify_mz.py [--tokens 40] [--question "What is the capital of France?"] [--quiet]
+  python3 verify_mz.py [--model minueza|q12] [--pitch 1600] [--tokens 40] [--question "What is the capital of France?"] [--quiet]
 
 The prompt is the chat template of the question; generation is greedy.
 """
@@ -17,7 +17,7 @@ sys.path.insert(0, HERE)
 import mz_calib  # noqa: E402  (first: the simulator's gpu_model)
 import numpy as np  # noqa: E402
 from compiler import pow2  # noqa: E402
-from compiler_mz import MzCompiler  # noqa: E402
+from compiler_mz import MODELS, build  # noqa: E402
 from simcard import SimCard  # noqa: E402
 from verify import run_with_sites  # noqa: E402
 
@@ -29,11 +29,13 @@ def main():
     ap.add_argument("--start", type=int, default=0, help="check sites from this position on (earlier: tokens only)")
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--cal-len", type=int, default=80, help="the calibration (mz_calib cache key)")
+    ap.add_argument("--model", default="minueza", choices=sorted(MODELS))
+    ap.add_argument("--pitch", type=int, default=None, help="working-set pitch (default: the model's)")
+    ap.add_argument("--wide", action="store_true", help="the 1600 x 1200 layout (pitch 1664, 1600 bytes a row)")
     a = ap.parse_args()
-    cfg, w, tok, gm = mz_calib.calibrated(cal_len=a.cal_len)
-    hw = gm.hw
     t0 = time.time()
-    comp = MzCompiler(gm, cfg)
+    cfg, w, tok, gm, comp = build(a.model, cal_len=a.cal_len, wide=a.wide, **({"pitch": a.pitch} if a.pitch else {}))
+    hw = gm.hw
     card = SimCard()
     ups = comp.load_uploads()
     card.upload(ups)

@@ -23,7 +23,10 @@ NETS = {"260K": ("stories260K.bin", "tok512.bin"),
         "110M": ("stories110M.bin", "tokenizer.bin"),
         # Hugging Face Llama/Mistral checkpoint directory (config.json, model.safetensors,
         # tokenizer.json): Felladrin/Minueza-32M-Chat
-        "minueza": ("minueza", None)}
+        "minueza": ("minueza", None),
+        # our own 12M Q&A model (gpu/train: dim 384, 6 layers, vocab 4096, trained with 8-bit fake
+        # quantisation): the fine-tune's best.bin and its sentencepiece tokenizer in llama2.c format
+        "q12": ("q12/best.bin", "q12/tok4096.bin")}
 
 
 def load_net(name="260K", seq_len=None):
@@ -33,6 +36,10 @@ def load_net(name="260K", seq_len=None):
         cfg, w = load_hf(os.path.join(MODEL_DIR, ck), seq_len or 512)
         return cfg, w, HFTokenizer(os.path.join(MODEL_DIR, ck))
     cfg, w = load_checkpoint(os.path.join(MODEL_DIR, ck))
+    if name == "q12":
+        if seq_len:
+            cfg.seq_len = seq_len
+        return cfg, w, ChatTokenizer(os.path.join(MODEL_DIR, tk), cfg.vocab_size)
     return cfg, w, Tokenizer(os.path.join(MODEL_DIR, tk), cfg.vocab_size)
 
 
@@ -169,6 +176,8 @@ class HFTokenizer:
 
 
 class Tokenizer:
+    byte_offset = 3               # id of byte-fallback token <0x00> (llama2.c's tokenizers)
+
     def __init__(self, path=None, vocab_size=512):
         path = path or os.path.join(MODEL_DIR, "tok512.bin")
         raw = open(path, "rb").read()
@@ -200,9 +209,12 @@ class Tokenizer:
         # llama2.c's greedy BPE merge by score, with the dummy-prefix space
         toks = []
         text = " " + text if text else text
-        for ch in text.encode("utf-8"):
-            b = bytes([ch])
-            toks.append(self.lookup[b] if b in self.lookup else ch + 3)
+        for cp in text:                     # run.c: a UTF-8 codepoint, else its bytes as fallback tokens
+            b = cp.encode("utf-8")
+            if b in self.lookup:
+                toks.append(self.lookup[b])
+            else:
+                toks += [ch + self.byte_offset for ch in b]
         while True:
             best, bi, bid = -1e10, -1, -1
             for i in range(len(toks) - 1):
@@ -214,6 +226,20 @@ class Tokenizer:
                 break
             toks[bi:bi + 2] = [bid]
         return ([1] if bos else []) + toks
+
+
+class ChatTokenizer(Tokenizer):
+    """gpu/train's tok4096: <|user|> = 3 and <|assistant|> = 4 are single tokens, so the byte-fallback
+    tokens are at 5..260; prompt BOS <|user|> question <|assistant|>, the answer ends with EOS (2)"""
+    byte_offset = 5
+    eos = 2
+    USER, ASSISTANT = 3, 4
+
+    def chat(self, question):
+        return [1, self.USER] + self.encode(question, bos=False) + [self.ASSISTANT]
+
+    def decode(self, toks):
+        return super().decode([t for t in toks if t > 4 or t == 0])
 
 
 def rope_tables(cfg):

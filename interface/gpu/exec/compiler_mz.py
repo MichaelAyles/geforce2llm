@@ -45,6 +45,8 @@ MAX_ROWS = 2048
 TILE = 2044                       # lm_head tiles: a RECT texture 2048 rows high is rejected (measured: TEX_NPOT_SIZE
                                   # DATA_ERROR / BAD_ARGUMENT; 1781 rows works), so 2044 = the largest multiple of 4
 ZA_ROWS = 512
+NOISE_K = 2048                    # sampling: noise windows (128 bytes apart) in the Gumbel table
+NOISE_SCALE = 12.0                # sampling: Gumbel noise bytes per unit (S8: g in [-10.6, 10.6])
 WS_BASE = 0
 SEG_BASE = nv11.NOTIFY_VRAM + 0x1000          # resident command segments, inside the push ctxdma
 SEG_END = 0x00D00000
@@ -81,20 +83,36 @@ def runs(keys):
 
 
 class MzCompiler(Compiler):
-    def __init__(self, gm, cfg, seg_end=SEG_END):
+    def __init__(self, gm, cfg, seg_end=SEG_END, pitch=PITCH, tile=TILE, za_rows=ZA_ROWS, temperature=0.0,
+                 noise_k=NOISE_K, width=None, screen_rows=0):
+        """pitch: the working set's row stride in bytes (= the scanout pitch that shows it); width: the bytes of
+        each row used (default: all; 1600 with pitch 1664 for a 1600 x 1200 screen: 1600 = 12.5 x 128, so odd
+        rows would not start 128-byte aligned and per-row TEX_OFFSETs (softmax rows, vectors) would be refused);
+        tile: lm_head rows per tile; za_rows: the product / reduction zone's height;
+        screen_rows: pad the working set to this many rows (everything on screen not written by a pass is 128);
+        temperature > 0: sample (Gumbel-max on the card, env["noise"] in [0, noise_k) picks the noise per token)
+        instead of the greedy argmax"""
         self.gm, self.cfg, self.hw = gm, cfg, gm.hw
+        self.temperature, self.noise_k = float(temperature), noise_k
+        assert pitch % 64 == 0, "TEX_NPOT_PITCH and the render-target pitch: a multiple of 64"
+        self.width = width or pitch
+        assert self.width <= pitch and self.width % 4 == 0
+        self.pitch, self.PX, self.tile, self.za_rows = pitch, self.width // 4, tile, za_rows
+        assert tile % 4 == 0 and tile < 2048
         c = cfg
         assert c.dim % 4 == 0 and c.kv_dim % 4 == 0 and c.hidden_dim % 4 == 0
         assert gm.o["odd_tree"] and gm.o["rope_swizzle"] and gm.o["norm_px"] and not gm.o["score_expand"]
         assert gm.emb_u is not None and not gm.cb, "plan D: every matrix and the embedding at 8 bits"
-        self.ws = Shelf(WS_BASE, PITCH, MAX_ROWS)
+        self.ws = Shelf(WS_BASE, self.pitch, MAX_ROWS, self.width)
         self._layout()
+        self.ws_rows = max(self.ws_rows, screen_rows)
         rows = self.ws_rows
-        self.RT = Target(WS_BASE, PITCH, PX, rows)
-        self.RT8 = Target(WS_BASE, PITCH, PITCH, rows, "B8")
-        self.TEX = Tex(WS_BASE, PITCH, PX, rows)
+        assert rows < 2048, f"working set {rows} rows: a RECT texture must be under 2048"
+        self.RT = Target(WS_BASE, self.pitch, self.PX, rows)
+        self.RT8 = Target(WS_BASE, self.pitch, self.width, rows, "B8")
+        self.TEX = Tex(WS_BASE, self.pitch, self.PX, rows)
         self.seg_end = seg_end
-        self.mem = HoleMem(WS_BASE + rows * PITCH, [(nv11.PUSH_VRAM, seg_end)], VRAM_END)
+        self.mem = HoleMem(WS_BASE + rows * self.pitch, [(nv11.PUSH_VRAM, seg_end)], VRAM_END)
         self._constants()
         self.programs = {}
         self.marks = {}
@@ -113,12 +131,13 @@ class MzCompiler(Compiler):
     # ---- layout ---------------------------------------------------------------------------------------------
     def _vec(self, name, nbytes):
         px = (nbytes + 3) // 4
-        if px <= PX:
+        if px <= self.PX:
             return self.ws.alloc(name, px, 1)
         self.ws.newline()
-        img = self.ws.alloc(name, PX, (px + PX - 1) // PX)
+        img = self.ws.alloc(name, self.PX, (px + self.PX - 1) // self.PX)
         self.ws.newline()
         img.w = px
+        img.row_bytes = self.width          # wraps every `width` bytes (rows `pitch` apart)
         return img
 
     def _layout(self):
@@ -150,12 +169,15 @@ class MzCompiler(Compiler):
         V["logits"] = self._vec("logits", c.vocab_size)
         self.LR = V["logits"].h                                   # rows of the 2-D logits image
         ws.newline()
-        self.ZA = ws.alloc("products", PX, ZA_ROWS)
+        if self.temperature > 0:
+            V["logits_s"] = self._vec("logits + noise", c.vocab_size)
+            ws.newline()
+        self.ZA = ws.alloc("products", self.PX, self.za_rows)
         ws.newline()
         self.Kc = []
         for l in range(L):
-            self.Kc.append(ws.alloc(f"K cache L{l}", kvd, S // 4))
-            ws.newline()
+            self.Kc.append(ws.alloc(f"K cache L{l}", kvd, S // 4))      # side by side if the row is wide enough
+        ws.newline()
         self.Vc = [ws.alloc(f"V cache L{l}", S // 4, kvd) for l in range(L)]
         ws.newline()
         self.ws_rows = ws.y + ws.rows
@@ -172,11 +194,11 @@ class MzCompiler(Compiler):
             npad = -(-n // 4) * 4
             pitch = -(-npad // 64) * 64
             tiles = []
-            for r0 in range(0, rows, TILE):
-                r1 = min(r0 + TILE, rows)
+            for r0 in range(0, rows, self.tile):
+                r1 = min(r0 + self.tile, rows)
                 a = np.full((r1 - r0, npad), 128, np.uint8)
                 a[:, :n] = Wu[r0:r1]
-                off, _ = mem.table(f"W.{name}.{r0 // TILE}", a, pitch)
+                off, _ = mem.table(f"W.{name}.{r0 // self.tile}", a, pitch)
                 tiles.append((r0, r1, Tex(off, pitch, npad // 4, r1 - r0)))
             self.W[name] = tiles
         self.cos = mem.table("cos", gm.cos_u)
@@ -185,26 +207,33 @@ class MzCompiler(Compiler):
         m = (np.arange(S)[None, :] < np.arange(S + 1)[:, None]).astype(np.uint8) * 255
         self.masktab = mem.table("mask", m)
         # 2-D index table over the logits image: pixel p (row-major, 160 a row) -> (4p & 255, 4p >> 8, 0, 255)
-        p = np.arange(self.LR * PX)
+        p = np.arange(self.LR * self.PX)
         it = np.stack([(4 * p) & 255, (4 * p) >> 8, np.zeros_like(p), np.full_like(p, 255)], 1).astype(np.uint8)
-        off, _ = mem.table("index2d", it.reshape(self.LR, PITCH), PITCH)
-        self.idx2d = Tex(off, PITCH, PX, self.LR)
+        off, _ = mem.table("index2d", it.reshape(self.LR, self.width), self.pitch)
+        self.idx2d = Tex(off, self.pitch, self.PX, self.LR)
+        if self.temperature > 0:
+            # Gumbel noise, S8 at NOISE_SCALE a unit; token t reads the logits-shaped window starting 128 * k
+            # bytes in (k = env["noise"]), so consecutive tokens see independent-looking noise
+            rng = np.random.default_rng(20261207)
+            n = self.LR * self.pitch + 128 * self.noise_k
+            u = rng.random(n).clip(1e-12, 1 - 1e-12)
+            g = -np.log(-np.log(u))
+            nb = (np.clip(np.round(g * NOISE_SCALE), -127, 127) + 128).astype(np.uint8)
+            self.noise_off = mem.put("gumbel noise", nb.tobytes())
         self.vecs = {}
 
     # ---- helpers ----------------------------------------------------------------------------------------------
-    @staticmethod
-    def texel(img, j):
+    def texel(self, img, j):
         """WS pixel of element-pixel j of a (possibly wrapped) vector"""
         p = img.x + j
-        return p % PX, img.y + p // PX
+        return p % self.PX, img.y + p // self.PX
 
-    @staticmethod
-    def wrap_runs(img, a, b):
+    def wrap_runs(self, img, a, b):
         """[a, b) pixel range of a vector -> sub-ranges that don't cross a row end"""
         out = []
         while a < b:
             p = img.x + a
-            e = min(b, a + PX - p % PX)
+            e = min(b, a + self.PX - p % self.PX)
             out.append((a, e))
             a = e
         return out
@@ -259,7 +288,7 @@ class MzCompiler(Compiler):
         for t, (r0, r1, wt) in enumerate(self.W[name]):
             trows = r1 - r0
             rows_px = (trows + 3) // 4
-            if W <= PX:
+            if W <= self.PX:
                 segs = [(0, W, ZA.x, ZA.y)]
             else:
                 hh = (W + 1) // 2
@@ -267,8 +296,8 @@ class MzCompiler(Compiler):
             if W <= 96:
                 P1 = ZA.sub("P1", 96, 0, 64, rows_px)
             else:
-                P1 = ZA.sub("P1", 0, len(segs) * rows_px, PX, rows_px)
-            P0 = ZA.sub("P0", 0, 0, PX, rows_px)
+                P1 = ZA.sub("P1", 0, len(segs) * rows_px, self.PX, rows_px)
+            P0 = ZA.sub("P0", 0, 0, self.PX, rows_px)
             for k in range(4):
                 hk = (trows - k + 3) // 4
                 if hk <= 0:
@@ -332,7 +361,7 @@ class MzCompiler(Compiler):
                 break
         ca, cb = GM.byte_near(ca), GM.byte_near(cb)
         n = a.n
-        assert n % 4 == 0 and n // 4 <= PX
+        assert n % 4 == 0 and n // 4 <= self.PX
         ca = np.broadcast_to(ca, (n,)) if ca.size == 1 else ca
         cb = np.broadcast_to(cb, (n,)) if cb.size == 1 else cb
         s0, s1 = GM.gain_stages(Gn)
@@ -381,10 +410,11 @@ class MzCompiler(Compiler):
         pal = self.pal((name, "silu"), lut)
         n = h1.n
         quads = []
-        for b0 in range(0, n, PITCH):
-            b1 = min(n, b0 + PITCH)
-            X, Y = 4 * out.x + b0 % PITCH, out.y + b0 // PITCH
-            assert out.x == 0 or n <= PITCH - 4 * out.x
+        assert n <= self.width or self.width == self.pitch, "a wrapped vector read linearly must be contiguous"
+        for b0 in range(0, n, self.width):
+            b1 = min(n, b0 + self.width)
+            X, Y = 4 * out.x + b0 % self.width, out.y + b0 // self.width
+            assert out.x == 0 or n <= self.width - 4 * out.x
             quads.append(Quad(X, Y, X + b1 - b0, Y + 1, Map(s0=b0, t0=0.5, ty=0), Map(s0=b0, t0=0.5, ty=0)))
         self.emit(f"{name} silu(palette)*h3", prog_mul(T0.m("ex"), T1.m("hb"), g, "S8"), quads,
                   (self.idx8(h1.addr, n, pal), self.idx8(h3.addr, n, self.pal_id)), target=self.RT8)
@@ -453,6 +483,8 @@ class MzCompiler(Compiler):
         self.site("final_norm", h, f["final_norm"])
         lg = self.matvec("cls", h, V["logits"], "logits")
         self.site("logits", lg)
+        if self.temperature > 0:
+            lg = self.sample_noise(lg)
         self.argmax(lg)
         self.programs[Tp] = (self.out, self.sites)
         self.marks[Tp] = marks
@@ -488,7 +520,7 @@ class MzCompiler(Compiler):
         # ---- scores: product (a lane of hs x Tpx pixels per head), reduction over the hs elements, rescale
         g_s, ops_s = gm.plan(P + "scores").get(hs)
         qin = self.idx8(q.addr, q.n, self.pal_id)
-        per = PX // hs
+        per = self.PX // hs
         nb = (H + per - 1) // per
         lanes0 = [(ZA.x + hs * (h % per), ZA.y + (h // per) * Tpx) for h in range(H)]
         quads = []
@@ -497,8 +529,8 @@ class MzCompiler(Compiler):
             quads.append(Quad(lx, ly, lx + hs, ly + Tpx, Map(s0=Kc.x + hs * g, t0=Kc.y),
                               Map(s0=hs * h, t0=0.5, ty=0)))
         self.emit(P + "scores product", prog_mul(T0.m("hb"), T1.m("hb"), g_s, "S8"), quads, (self.TEX, qin))
-        B1 = ZA.sub("SB1", 0, nb * Tpx, PX, Tpx)
-        B2 = ZA.sub("SB2", 0, (nb + 1) * Tpx, PX, Tpx)
+        B1 = ZA.sub("SB1", 0, nb * Tpx, self.PX, Tpx)
+        B2 = ZA.sub("SB2", 0, (nb + 1) * Tpx, self.PX, Tpx)
         lanes = self.tree_odd(P + "scores", lanes0, hs, Tpx, ops_s, "S8", (B1, B2))
         self.emit(P + "scores pre-mask", prog_copy(), [Quad(SC.x, SC.y, SC.x + Tpx, SC.y + H,
                                                             Map(s0=mk.x, t0=mk.y + 0.5, ty=0))], (self.TEX, None))
@@ -570,7 +602,10 @@ class MzCompiler(Compiler):
         # ---- p . V
         g_v, ops_v = gm.plan(P + "pv").get(Tp)
         PV = ZA.sub("PV", 0, 0, Tpx, H * hs)
-        PB = ZA.sub("PVB", 64, 0, max(Tpx // 2, 1), H * hs)
+        S4 = self.cfg.seq_len // 4
+        pbx, fx = max(64, S4), max(150, max(64, S4) + S4 // 2 + 1)      # (64, 150) up to ctx 256
+        assert fx + 2 <= self.PX and H * hs <= ZA.h, (fx, H * hs, ZA.h)
+        PB = ZA.sub("PVB", pbx, 0, max(Tpx // 2, 1), H * hs)
         quads = []
         for h in range(H):
             g = h // kvm
@@ -579,7 +614,7 @@ class MzCompiler(Compiler):
                               Map(s0=SC.x, t0=SC.y + h + 0.5, ty=0)))
         self.emit(P + "pv product", prog_mul(T0.m("hb"), T1, g_v, "S8"), quads, (self.TEX, self.TEX))
         ln, w = self.tree_px(P + "pv", [(PV.x, PV.y)], Tpx, H * hs, ops_v[:pl], "S8", (PB, PV))
-        col = self.finish(P + "pv", ln[0], H * hs, ops_v[pl:], "S8", (ZA.x + 150, PV.y), (ZA.x + 151, PV.y))
+        col = self.finish(P + "pv", ln[0], H * hs, ops_v[pl:], "S8", (ZA.x + fx, PV.y), (ZA.x + fx + 1, PV.y))
         um = np.broadcast_to(np.asarray(vu, np.float64), (hs,))
         unit_y = O * um * (1.0 / 255.0) / g_v * 2 ** ops_v.count("avg")
         bias = gm.tbias.get((P + "pv", Tp), GM.tree_bias(hw, ops_v, 0.0))
@@ -595,18 +630,38 @@ class MzCompiler(Compiler):
                   (self.TEX, None), target=self.RT8)
         return Vec(att, H * hs, out_unit)
 
+    def sample_constants(self, lg: Vec):
+        """(ca, cb): logits_s = (logit * ca + noise * cb) / 255, so that argmax(logits_s) = argmax(logit / T + g):
+        cb / ca = T / (NOISE_SCALE * unit); ca = 128 (half the logit bytes: no saturation at the top)"""
+        u = float(np.max(np.asarray(lg.unit)))
+        ratio = self.temperature / (NOISE_SCALE * u)
+        ca, cb = (128, 128 * ratio) if 128 * ratio <= 255 else (255 / ratio, 255)
+        return int(round(ca)), max(1, int(round(cb)))
+
+    def sample_noise(self, lg: Vec):
+        """Gumbel-max sampling: logits_s = logits / 2 + (T / 2 unit) g, one pass over the 2-D logits image"""
+        L_, Ls = lg.img, self.v["logits_s"]
+        ca, cb = self.sample_constants(lg)
+        prog = Programme(sum2(T0.m("hb"), C0, T1.m("hb"), C1), sum2(T0.m("hb").A(), C0.A(), T1.m("hb").A(), C1.A()),
+                         sum2(S0s, ONE, HALF, ONE), sum2(S0s.A(), ONE, HALF.A(), ONE), splat(ca), splat(cb))
+        no = self.noise_off
+        nt = Tex(Slot("noise window", lambda e, no=no: no + 128 * e.get("noise", 0)), self.pitch, self.PX, self.LR)
+        self.emit("sample: logits + T gumbel", prog, [Quad(Ls.x, Ls.y, Ls.x + self.PX, Ls.y + self.LR,
+                                                          Map(s0=L_.x, t0=L_.y), Map(s0=0, t0=0))], (self.TEX, nt))
+        return Vec(Ls, lg.n, lg.unit, "S8")
+
     def argmax(self, lg: Vec):
         """the first index whose logit byte equals the maximum -> res (byte 0 = id & 255, byte 1 = id >> 8)"""
         V, ZA, R = self.v, self.ZA, self.LR
         L_ = lg.img
-        am = ZA.sub("argmax max", 0, 0, PX, R)
-        eq = ZA.sub("argmax eq", 0, R, PX, R)
-        M = ZA.sub("argmax index", 0, 2 * R, PX, R)
+        am = ZA.sub("argmax max", 0, 0, self.PX, R)
+        eq = ZA.sub("argmax eq", 0, R, self.PX, R)
+        M = ZA.sub("argmax index", 0, 2 * R, self.PX, R)
         R1 = ZA.sub("argmax rows", 0, 3 * R, 1, R)
         top, res = V["top"], V["res"]
-        self.emit("argmax copy", prog_copy(), [Quad(am.x, am.y, am.x + PX, am.y + R, Map(s0=L_.x, t0=L_.y))],
+        self.emit("argmax copy", prog_copy(), [Quad(am.x, am.y, am.x + self.PX, am.y + R, Map(s0=L_.x, t0=L_.y))],
                   (self.TEX, None))
-        w = PX
+        w = self.PX
         while w > 1:
             hh = (w + 1) // 2
             self.emit("argmax max (width)", prog_copy(), [Quad(am.x, am.y, am.x + w - hh, am.y + R,
@@ -623,13 +678,13 @@ class MzCompiler(Compiler):
         self.finish_max("argmax", (am.x, am.y), 1, 4, (top.x, top.y))
         self.emit("argmax equal", Programme(sum2(T0, ONE, T1, NEG_ONE), sum2(T0.A(), ONE, T1.A(), NEG_ONE),
                                             sum2(S0s, ONE, ONE, ONE), sum2(S0s.A(), ONE, ONE, ONE)),
-                  [Quad(eq.x, eq.y, eq.x + PX, eq.y + R, Map(s0=L_.x, t0=L_.y),
+                  [Quad(eq.x, eq.y, eq.x + self.PX, eq.y + R, Map(s0=L_.x, t0=L_.y),
                         Map(s0=top.x + 0.5, sx=0, t0=top.y + 0.5, ty=0))], (self.TEX, self.TEX))
-        self.emit("argmax clear", prog_const(0), [Quad(M.x, M.y, M.x + PX, M.y + R),
+        self.emit("argmax clear", prog_const(0), [Quad(M.x, M.y, M.x + self.PX, M.y + R),
                                                   Quad(R1.x, R1.y, R1.x + 1, R1.y + R),
                                                   Quad(res.x, res.y, res.x + 1, res.y + 1)])
         fin = final_words(a=ALPHA_ONE, b=In("spare1"), g=In("spare0"))
-        q = [Quad(M.x, M.y, M.x + PX, M.y + R, Map(s0=eq.x, t0=eq.y), Map(s0=0, t0=0))]
+        q = [Quad(M.x, M.y, M.x + self.PX, M.y + R, Map(s0=eq.x, t0=eq.y), Map(s0=0, t0=0))]
         for c in (3, 2, 1, 0):
             if c == 3:
                 rgb0, c0 = prod(T0.A(), ONE), 0
@@ -642,7 +697,7 @@ class MzCompiler(Compiler):
             self.emit(f"argmax index byte {c}", prog, q, (self.TEX, self.idx2d), alpha_test=(0x202, 255))
         cp = Programme(prod(T0, ONE), prod(T0.A(), ONE))
         quads = [Quad(R1.x, R1.y, R1.x + 1, R1.y + R, Map(s0=M.x + xx + 0.5, sx=0, t0=M.y))
-                 for xx in reversed(range(PX))]
+                 for xx in reversed(range(self.PX))]
         self.emit("argmax lowest pixel per row", cp, quads, (self.TEX, None), alpha_test=(0x202, 255))
         quads = [Quad(res.x, res.y, res.x + 1, res.y + 1, Map(s0=R1.x + 0.5, sx=0, t0=R1.y + r_ + 0.5, ty=0))
                  for r_ in reversed(range(R))]
@@ -659,7 +714,7 @@ class MzCompiler(Compiler):
         the diverging scanout palette) except the U8 zero texel and the logits image (0: argmax padding)"""
         for Tp in [1 << i for i in range(int(np.log2(self.cfg.seq_len)) + 1)]:
             self.compile(Tp)
-        ws = np.full((self.ws_rows, PITCH), fill, np.uint8)
+        ws = np.full((self.ws_rows, self.pitch), fill, np.uint8)
         z0, lg = self.v["z0"], self.v["logits"]
         ws[z0.y, 4 * z0.x:4 * z0.x + 4] = 0
         ws[lg.y:lg.y + lg.h, :] = 0
@@ -672,7 +727,121 @@ class MzCompiler(Compiler):
                 out.append(Upload(img.off(0, r), bytes([128]) * (4 * img.w), "cache"))
         return out
 
+    # ---- the scanout window as a labelled map (the capture page's overlay) -------------------------------------
+    DESCR = {
+        "xa": "residual stream x (ping), S8: one byte per channel", "xb": "residual stream x (pong)",
+        "xs": "x / smoothing (the RMSNorm input)", "sq": "x squared (RMSNorm sum of squares, U8)",
+        "xn": "normalised x (attention / FFN input)", "q": "query (after wq)", "qs": "query, pairs swapped (RoPE)",
+        "m1": "RoPE: x * cos", "m2": "RoPE: swapped x * sin", "qr": "query after RoPE",
+        "att": "attention output (all heads)", "o": "attention output projection (wo)", "w2": "FFN output (w2)",
+        "k": "key (after wk)", "ks": "key, pairs swapped (RoPE)", "v": "value (after wv)", "kr": "key after RoPE",
+        "mask": "softmax mask row (255 = visible position)", "rA": "RMSNorm reduction ping", "rB": "RMSNorm reduction pong",
+        "rr": "RMSNorm sum", "top": "argmax: the maximum byte", "res": "the next token id (the one dword read back)",
+        "z8": "permanent S8 zero (odd reduction levels read it)", "z0": "permanent U8 zero",
+        "h1": "FFN gate (w1)", "h3": "FFN up (w3)", "sw": "SwiGLU: silu(h1) * h3",
+        "columns": "per-head columns: softmax max, sum, log-sum-exp", "columns 2": "per-head column: softmax average",
+        "sum tree A": "softmax sum reduction (ping)", "sum tree B": "softmax sum reduction (pong)",
+        "avg tree A": "softmax average reduction (ping)", "avg tree B": "softmax average reduction (pong)",
+        "logits": "logits, one byte per vocabulary entry (wrapped rows)",
+        "logits + noise": "logits / 2 + T x Gumbel noise: the argmax of this samples at temperature T",
+        "products": "product / reduction zone: every matvec's 4-MACs-a-pixel products and their halving trees, "
+                    "attention q.K and p.V products, the argmax buffers (reused pass by pass)",
+    }
+
+    def layout_map(self, screen=(1600, 1200)):
+        """every region of the working set inside the scanout window: name, VRAM address, x/y/w/h in screen pixels
+        (1 byte = 1 pixel, row = working-set row), description; for the capture page's overlay"""
+        c = self.cfg
+        W, Hs = screen
+        out = []
+
+        def add(name, x, y, w, h, descr, group, addr=None):
+            if y >= Hs or x >= W:
+                return
+            out.append(dict(name=name, addr=addr if addr is not None else WS_BASE + y * self.pitch + x,
+                            x=int(x), y=int(y), w=int(min(w, W - x)), h=int(min(h, Hs - y)), descr=descr,
+                            group=group))
+
+        S, H, hs = c.seq_len, c.n_heads, c.head_size
+        for it in self.ws.items:
+            n = it.name
+            if n.startswith("K cache"):
+                l = n.split("L")[-1]
+                add(f"L{l} K cache", 4 * it.x, it.y, 4 * it.w, it.h,
+                    f"layer {l} keys: channel -> column (4 bytes = 4 positions), position / 4 -> row; "
+                    f"{c.kv_dim} channels x {S} positions", "cache")
+            elif n.startswith("V cache"):
+                l = n.split("L")[-1]
+                add(f"L{l} V cache", 4 * it.x, it.y, 4 * it.w, it.h,
+                    f"layer {l} values: position -> column, channel -> row; {S} positions x {c.kv_dim} channels",
+                    "cache")
+            elif n in ("scores / p", "d", "e0 / max / d2"):
+                what = {"scores / p": "attention scores, then probabilities p", "d": "softmax: max - score",
+                        "e0 / max / d2": "softmax: exp / max tree / d + lse"}[n]
+                for h in range(it.h):
+                    add(f"{n} head {h}", 4 * it.x, it.y + h, 4 * it.w, 1, f"{what}, head {h}: one byte per position",
+                        "attention")
+            elif n in ("logits", "logits + noise"):
+                add(n, 4 * it.x, it.y, 4 * self.PX, it.h, self.DESCR[n], "logits")
+            elif n == "products":
+                add(n, 4 * it.x, it.y, 4 * it.w, it.h, self.DESCR[n], "products")
+            else:
+                grp = "attention" if ("tree" in n or "columns" in n) else "vector"
+                add(n, 4 * it.x, it.y, 4 * it.w, it.h, self.DESCR.get(n, n), grp)
+        # logits tiles: which rows of the lm_head (and so which bytes of the logits) each tile produces
+        lg = self.v["logits"]
+        for t, (r0, r1, _) in enumerate(self.W["cls"]):
+            a = r0
+            while a < r1:
+                p0 = lg.x * 4 + a
+                y, x = lg.y + p0 // self.width, p0 % self.width
+                e = min(r1, a + self.width - x)
+                add(f"logits tile {t}", x, y, e - a, 1, f"lm_head tile {t}: vocabulary ids {r0}..{r1 - 1}", "logits")
+                a = e
+        # inside the product zone: the layouts of its main users (largest variant)
+        ZA = self.ZA
+        zx, zy = 4 * ZA.x, ZA.y
+        mv = [(n, *self.gm.Wu[n].shape) for n in ("L0.q", "L0.h1", "L0.w2")]
+        for n, rows, ncol in mv:
+            Wp = -(-ncol // 4)
+            add(f"{n.split('.')[1]} products", zx, zy, 4 * min(Wp, self.PX), min(rows, self.tile) // 4,
+                f"matvec {n.split('.')[1]} ({rows} x {ncol}): pixel (j, i) = weight row 4i+c . x texel j, "
+                f"then halving reductions to one column", "products")
+        Tpx = S // 4
+        add("q.K products", zx, zy, 4 * hs * min(H, self.PX // hs), Tpx,
+            f"attention scores: per head a {hs}-column lane, 4 positions a pixel", "products")
+        add("p.V products", zx, zy, 4 * Tpx, H * hs, f"attention p.V: positions -> columns, {H} heads x {hs} "
+            f"channels -> rows", "products")
+        return dict(model=None, screen=dict(w=W, h=Hs), pitch=self.pitch, width=self.width, ws_rows=self.ws_rows,
+                    regions=out)
+
     def vram_map(self):
-        rows = [(WS_BASE, self.ws_rows * PITCH, f"working set ({self.ws_rows} rows of {PITCH})")]
+        rows = [(WS_BASE, self.ws_rows * self.pitch, f"working set ({self.ws_rows} rows of {self.pitch})")]
         rows += [(u.offset, len(u.data), u.name) for u in self.mem.uploads]
         return rows
+
+
+# ---- the models this compiler runs ----------------------------------------------------------------------------
+# label, and the MzCompiler layout arguments (the working set's pitch = the scanout pitch that shows it)
+MODELS = {
+    "minueza": dict(label="Minueza-32M-Chat", layout=dict()),
+    # our 12M Q&A model (gpu/train): K cache rows are 384 pixels wide, so it needs the wide pitch; lm_head tiles
+    # of 1536 rows and a 384-row product zone (the p.V product image is 6 heads x 64 rows)
+    "q12": dict(label="Q&A-12M", layout=dict(pitch=1664, width=1600, tile=1536, za_rows=384,
+                                                           screen_rows=1200)),
+}
+
+
+WIDE = dict(pitch=1664, width=1600, screen_rows=1200)      # the 1600 x 1200 screen (VBE 145h, CRTC pitch 1664)
+
+
+def build(net="minueza", temperature=0.0, cal_len=80, wide=False, **layout):
+    """-> (cfg, w, tok, gm, comp): the calibrated model (mz_calib, imported first by the caller) and its compiler;
+    wide: lay the working set out for the 1600 x 1200 screen (q12 always is)"""
+    import mz_calib
+    cfg, w, tok, gm = mz_calib.calibrated(cal_len=cal_len, net=net)
+    kw = dict(MODELS[net]["layout"])
+    if wide:
+        kw.update(WIDE)
+    kw.update(layout)
+    return cfg, w, tok, gm, MzCompiler(gm, cfg, temperature=temperature, **kw)

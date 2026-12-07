@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minueza-32M-Chat on the GeForce2 MX's 3D engine (compiler_mz.py, plan D), or on SimCard.
+"""Minueza-32M-Chat (or --model q12) on the GeForce2 MX's 3D engine (compiler_mz.py, plan D), or on SimCard.
 
   run_mz.py --card [--question Q] [--tokens N]       answer greedily, print tok/s
   run_mz.py --card --check                           SimCard in lockstep: compare every token id
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "..", "host"))
 import mz_calib  # noqa: E402  (first)
 import numpy as np  # noqa: E402
 from compiler import pow2  # noqa: E402
-from compiler_mz import MzCompiler, SEG_BASE, SEG_END, PITCH, WS_BASE  # noqa: E402
+from compiler_mz import MODELS, build, SEG_BASE, SEG_END, WS_BASE  # noqa: E402
 from run import Runner, pass_rows  # noqa: E402
 
 
@@ -39,9 +39,16 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--check-ws", action="store_true")
     ap.add_argument("--bisect", type=int, default=None, metavar="POS")
+    ap.add_argument("--model", default="minueza", choices=sorted(MODELS))
+    ap.add_argument("--pitch", type=int, default=None, help="working-set pitch (default: the model's)")
+    ap.add_argument("--temperature", type=float, default=0.0, help="> 0: Gumbel-max sampling on the card")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--wide", action="store_true", help="the 1600 x 1200 layout (pitch 1664, 1600 bytes a row)")
     a = ap.parse_args()
-    cfg, w, tok, gm = mz_calib.calibrated(cal_len=a.cal_len)
-    comp = MzCompiler(gm, cfg)
+    cfg, w, tok, gm, comp = build(a.model, a.temperature, a.cal_len, a.wide,
+                                  **({"pitch": a.pitch} if a.pitch else {}))
+    PITCH = comp.pitch
+    rng = np.random.default_rng(a.seed)
     if a.dry:
         from nv11card import DryCard
         comp.load_uploads()
@@ -76,7 +83,7 @@ def main():
         gpu.init_3d()
         card = Nv11Card(gpu, a.barrier) if a.stream else \
             PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=SEG_END)
-    runner = Runner(card, comp, tok, key_by_tp=True)
+    runner = Runner(card, comp, tok, key_by_tp=not a.sim)
     try:
         t0 = time.time()
         nbytes, dt = runner.load()
@@ -95,10 +102,11 @@ def main():
         times, n_ans = [], 0
         for pos in range(min(last, cfg.seq_len)):
             t1 = time.time()
-            t = runner.step(out[pos], pos)
+            ex = {"noise": int(rng.integers(comp.noise_k))}
+            t = runner.step(out[pos], pos, ex)
             times.append(time.time() - t1)
             if ref:
-                ts = ref.step(out[pos], pos)
+                ts = ref.step(out[pos], pos, ex)
                 msg = f"pos {pos}: card {t} sim {ts}  ({times[-1] * 1e3:.0f} ms)"
                 if a.check_ws:
                     nws = comp.ws_rows * PITCH

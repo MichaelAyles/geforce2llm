@@ -36,15 +36,21 @@ from chat_eval import CAL_QUESTIONS, answer_stream  # noqa: E402
 
 SEQ_LEN = 256
 DEFAULT_OPTS = dict(alpha=0.5, clip=1e-3, score_expand=False, w4=())
+# our 12M Q&A model (gpu/train): its own questions' style; ctx 256 (trained at 512; answers are short, and 256
+# keeps the KV cache inside the 1600 x 1200 scanout window)
+Q12_CAL = ["What is the capital of Spain?", "What colour is grass?", "How many legs does a cat have?",
+           "What is 3 + 4?", "What is a computer?", "Why do birds fly south?", "Who are you?",
+           "What is the sun?", "Tell me something about dogs.", "What is water made of?"]
+NETS = {"minueza": "minueza", "q12": "q12"}
 
 
-def calibrated(opts=None, cal_len=80, verbose=True):
-    """-> (cfg, w, tok, gm) for Minueza, gm calibrated and reset"""
+def calibrated(opts=None, cal_len=80, verbose=True, net="minueza"):
+    """-> (cfg, w, tok, gm) for Minueza (or net="q12"), gm calibrated and reset"""
     o = dict(DEFAULT_OPTS)
     o.update(opts or {})
     key = "_".join(f"{k}={o[k]}" for k in sorted(o)).replace(" ", "") + f"_cal{cal_len}_ctx{SEQ_LEN}"
-    cache = os.path.join(MODEL_DIR, f"minueza_exec_calib_{key}.pkl")
-    cfg, w, tok = load_net("minueza", seq_len=SEQ_LEN)
+    cache = os.path.join(MODEL_DIR, f"{net}_exec_calib_{key}.pkl")
+    cfg, w, tok = load_net(net, seq_len=SEQ_LEN)
     if os.path.exists(cache):
         with open(cache, "rb") as f:
             gm = pickle.load(f)
@@ -53,8 +59,11 @@ def calibrated(opts=None, cal_len=80, verbose=True):
     t0 = time.time()
     fm = FloatModel(cfg, w)
     rng = np.random.default_rng(1)
-    cal = [answer_stream(fm, tok, q, cal_len, 0, rng) for q in CAL_QUESTIONS]
-    cal += [answer_stream(fm, tok, q, cal_len, 0.8, rng) for q in CAL_QUESTIONS[:4]]
+    qs = CAL_QUESTIONS + (Q12_CAL if net == "q12" else [])
+    cal = [answer_stream(fm, tok, q, cal_len, 0, rng) for q in qs]
+    cal += [answer_stream(fm, tok, q, cal_len, 0.8, rng) for q in qs[:4]]
+    if net == "q12":            # sampled answers too: the chat loop samples at a temperature
+        cal += [answer_stream(fm, tok, q, cal_len, 0.8, rng) for q in Q12_CAL]
     st = site_stats(fm, cal, cfg)
     gm = GPUModel(cfg, w, st, G.HW(), o)
     gm.calibrate(cal)
@@ -70,5 +79,5 @@ def calibrated(opts=None, cal_len=80, verbose=True):
 
 
 if __name__ == "__main__":
-    cfg, w, tok, gm = calibrated()
+    cfg, w, tok, gm = calibrated(net=sys.argv[1] if len(sys.argv) > 1 else "minueza")
     print(cfg, gm.o)

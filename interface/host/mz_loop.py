@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
-"""Minueza-32M-Chat on the GeForce2 MX, forever: ask it the questions of ask_loop.py and stream the answers to the
+"""A chat model on the GeForce2 MX, forever: ask it the questions of ask_loop.py and stream the answers to the
 capture page's chat panel.
 
-  mz_loop.py [--max 80] [--pause 3] [--barrier rebind+ref] [--server http://127.0.0.1:8090] [--sim] [--check]
+  mz_loop.py [--model minueza|q12] [--temperature 0.7] [--max 80] [--pause 3] [--barrier rebind+ref]
+             [--server http://127.0.0.1:8090] [--sim] [--check]
+
+  --model minueza   Minueza-32M-Chat (default), ChatML, ends at <|im_end|>
+  --model q12       our 12M Q&A model (gpu/train): BOS <|user|> question <|assistant|>, ends at EOS; asked
+                    ask_loop.py's questions plus some of its own training questions (gpu/train/questions.py)
+  --temperature T   sample at temperature T by Gumbel-max on the card: the logits plus T x a window of a resident
+                    Gumbel-noise table (the host picks the window per token), then the same argmax; still one
+                    dword read back a token. 0 = greedy (bit-exact with the simulator).
 
 Every multiply, sum, max, exp, rsqrt and argmax of the 32M-parameter chat model runs in the card's 3D engine
 (gpu/exec/compiler_mz.py, plan D: all weights 8-bit in VRAM, 24 MB). Per token the host writes the token's
-312-byte embedding row, patches the token-dependent dwords of the resident command stream, kicks, and reads one
-dword back: the next token id. Prompts use the model's ChatML template; an answer ends at <|im_end|>, --max tokens
+embedding row, patches the token-dependent dwords of the resident command stream, kicks, and reads one
+dword back: the next token id. An answer ends at the model's end token, --max tokens
 or the 256-token context.
 
-The display is pointed at the working set (VRAM 0, pitch 640, 8-bit, diverging palette: 128 = black): vectors,
-attention rows, logits, the product/reduction zone, then the KV cache below the screen.
+The display is pointed at the working set (VRAM 0, 8-bit, diverging palette: 128 = black): vectors, attention
+rows, logits, the product/reduction zone, the KV cache. Minueza: pitch 640 in the current (640x480) mode;
+q12: VBE 145h 1600x1200, CRTC pitch 1664 (1600 bytes of each working-set row on screen), the whole working set
+visible. The working set's labelled map goes to the capture page (POST /layout) for its memory-map overlay.
 
   --sim     the same passes on SimCard (no hardware; slow): checks the loop end to end
   --check   card and SimCard in lockstep on the first question; stops at the first differing token id
@@ -31,6 +41,20 @@ import mz_calib  # noqa: E402  (first: the simulator's gpu_model)
 from ask_loop import QUESTIONS, post  # noqa: E402
 
 
+def post_layout(server, comp, label, cfg):
+    """the scanout window's memory map (compiler_mz.layout_map) to the capture page's overlay (POST /layout)"""
+    import json
+    import urllib.request
+    lay = comp.layout_map((comp.width, min(1200, comp.ws_rows)) if comp.width >= 1600 else (640, 480))
+    lay["model"] = f"{label} ({cfg.dim} wide, {cfg.n_layers} layers, ctx {cfg.seq_len})"
+    req = urllib.request.Request(server + "/layout", data=json.dumps(lay).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        urllib.request.urlopen(req, timeout=5).read()
+    except OSError as e:
+        print(f"(layout not posted: {e})", file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--max", type=int, default=80)
@@ -41,14 +65,30 @@ def main():
     ap.add_argument("--sim", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--once", action="store_true", help="each question once, then exit")
+    ap.add_argument("--model", default="minueza", choices=["minueza", "q12"])
+    ap.add_argument("--temperature", type=float, default=0.7)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--wide", action="store_true", help="Minueza in the 1600 x 1200 layout (q12 always is)")
+    ap.add_argument("--vbe", default="auto", help="VBE mode to set first (int 10h 4F02 through teensy_post.py): "
+                    "auto = 4145 (1600x1200x8) for a wide working set, none for pitch 640 (mode left as it is)")
     a = ap.parse_args()
 
-    from compiler_mz import MzCompiler, SEG_BASE, SEG_END
+    import numpy as np
+    from compiler_mz import MODELS, build, SEG_BASE, SEG_END
     from run import Runner
 
-    post(a.server, {"type": "info", "text": "loading Minueza-32M-Chat onto the GeForce2 MX ..."})
-    cfg, w, tok, gm = mz_calib.calibrated()
-    comp = MzCompiler(gm, cfg)
+    label = MODELS[a.model]["label"]
+    post(a.server, {"type": "info", "text": f"loading {label} onto the GeForce2 MX ..."})
+    cfg, w, tok, gm, comp = build(a.model, a.temperature, wide=a.wide)
+    rng = np.random.default_rng(a.seed)
+    questions = list(QUESTIONS)
+    if a.model == "q12":
+        sys.path.insert(0, str(HERE.parent / "gpu" / "train"))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("train_questions", HERE.parent / "gpu" / "train" / "questions.py")
+        tq = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tq)
+        questions += [q for q in tq.QUESTIONS if q not in questions][:14]
     link = agp = None
 
     def bring_up():
@@ -69,10 +109,16 @@ def main():
         nbytes, dt = runner.load()
         if not a.no_scanout:
             scanout.palette(agp, "diverging")
-            scanout.set_pitch(agp, 640)
+            scanout.set_pitch(agp, comp.pitch)
             scanout.set_start(agp, 0)
         return runner, nbytes, dt
 
+    vbe = ("4145" if comp.width >= 1600 else None) if a.vbe == "auto" else (None if a.vbe == "none" else a.vbe)
+    if not a.sim and vbe and not a.no_scanout:
+        import subprocess
+        r = subprocess.run([sys.executable, str(HERE / "teensy_post.py"), "--skip-post", "--int10", f"4F02,{vbe}"],
+                           cwd=str(HERE.parent), capture_output=True, text=True)
+        print(f"VBE mode {vbe}: " + (r.stdout.strip().splitlines() or ["?"])[0], flush=True)
     if not a.sim:
         import teensy
         link = teensy.TeensyLink()
@@ -89,15 +135,18 @@ def main():
         runner, nbytes, dt = bring_up()
         where = "the simulated card" if a.sim else "the GeForce2 MX"
         print(f"loaded {nbytes / 1e6:.1f} MB in {dt:.1f} s", flush=True)
-        post(a.server, {"type": "info", "text": f"Minueza-32M-Chat: {nbytes / 1e6:.1f} MB of weights, tables and "
-                                                f"palettes in VRAM ({dt:.0f} s); the screen shows its working set"})
+        post_layout(a.server, comp, label, cfg)
+        how = f"sampling at T={a.temperature:g} on the card" if a.temperature > 0 else "greedy"
+        post(a.server, {"type": "info", "text": f"{label}: {nbytes / 1e6:.1f} MB of weights, tables and "
+                                                f"palettes in VRAM ({dt:.0f} s), {how}; the screen shows its "
+                                                f"working set"})
         ref = None
         if a.check:
             from simcard import SimCard
             from run import Runner as R_
             ref = R_(SimCard(), comp, tok)
             ref.load()
-        for q in (QUESTIONS if a.once else itertools.cycle(QUESTIONS)):
+        for q in (questions if a.once else itertools.cycle(questions)):
             post(a.server, {"type": "q", "text": q})
             ids = tok.chat(q)
             out, shown, n = list(ids), "", 0
@@ -107,15 +156,16 @@ def main():
                 if ref:
                     ref.reset()
                 for pos in range(min(len(ids) + a.max, cfg.seq_len) - 1):
-                    t = runner.step(out[pos], pos)
+                    ex = {"noise": int(rng.integers(comp.noise_k))}
+                    t = runner.step(out[pos], pos, ex)
                     if ref:
-                        ts = ref.step(out[pos], pos)
+                        ts = ref.step(out[pos], pos, ex)
                         print(f"pos {pos}: card {t} sim {ts}", flush=True)
                         if ts != t:
                             print("token ids differ", flush=True)
                             return 1
                     if pos + 1 >= len(out):
-                        if t == tok.eos:
+                        if t == tok.eos or t >= cfg.vocab_size:
                             break
                         out.append(t)
                         n += 1
@@ -124,8 +174,8 @@ def main():
                             post(a.server, {"type": "tok", "text": text[len(shown):]})
                             shown = text
                 dt = time.time() - t0
-                post(a.server, {"type": "end", "text": f"Minueza-32M-Chat on {where}: {n} tokens, "
-                                                       f"{n / dt:.2f} tok/s"})
+                post(a.server, {"type": "end", "text": f"{label} on {where}: {n} tokens, {n / dt:.2f} tok/s"
+                                                       + (f", T={a.temperature:g}" if a.temperature > 0 else "")})
                 print(f"{q} -> {shown!r}  ({n} tokens, {dt:.1f} s, {n / dt:.2f} tok/s)", flush=True)
             except GpuError as e:
                 msg = str(e)[:200]

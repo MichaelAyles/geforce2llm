@@ -40,7 +40,12 @@ def read_sites(card, sites, hw, T):
             u = np.concatenate([card.read_bytes(SC.off(0, h), T) for h in range(H)])
             R[name] = Q(u, 1.0 / 255.0, "U8").value(hw)
             continue
-        u = card.read_bytes(vec.addr, vec.n)
+        rb = getattr(vec.img, "row_bytes", None)       # a wrapped vector in a working set narrower than its pitch
+        if rb and rb != vec.img.pitch and vec.n > rb:
+            u = np.concatenate([card.read_bytes(vec.addr + r * vec.img.pitch, min(rb, vec.n - r * rb))
+                                for r in range(-(-vec.n // rb))])
+        else:
+            u = card.read_bytes(vec.addr, vec.n)
         v = Q(u, vec.unit, vec.fmt, vec.off).value(hw)
         R[name] = v * fac if fac is not None else v
         if name == "logits":
@@ -53,11 +58,12 @@ def main():
     ap.add_argument("--tokens", type=int, default=120)
     ap.add_argument("--prompt", default="Once upon a time")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--pitch", type=int, default=640, help="working-set row stride (1664: a 1600 x 1200 mode)")
     a = ap.parse_args()
     cfg, w, tok, gm = calib.calibrated()
     hw = gm.hw
     t0 = time.time()
-    comp = Compiler(gm, cfg)
+    comp = Compiler(gm, cfg, a.pitch)
     card = SimCard()
     card.upload(comp.load_uploads())
     print(f"compiled 10 Tp variants and uploaded {sum(len(u.data) for u in comp.load_uploads()) / 1e6:.2f} MB "
