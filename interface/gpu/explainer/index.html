@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inference on a GeForce2</title>
+<meta name="claude:search" content="An interactive explainer of how a small transformer language model computes one token on a GeForce2 MX graphics card. Step through each stage, from embedding through matrix-vector products, attention, softmax and argmax, and see which fixed-function unit (texture units, register combiners, blender, video memory) does the work. A metro-map route of stations with a lit pipeline diagram and a per-step list of render passes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical explainer, exact and calm
+   IDEA a metro map: one token rides a single line through every station of the forward pass
+   PICTURE the route on top, then the NV11 pixel pipeline with the units of the chosen station lit and data flowing
+   COLOUR white / night #0e1116; line colours = units: red combiners, blue texture+palette, amber blender, green Teensy, black raster+VRAM
+   TYPE Figtree 800 for titles, Figtree text, JetBrains Mono for combiner equations
+   LAYOUT title + key figures across the top, route full width, pipeline full width, then detail text beside the pass list; stacks under 760px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f4);--mute:light-dark(#5b6470,#9aa4b0);--rule:light-dark(#d9dee4,#2a313a);--soft:light-dark(#f3f5f7,#161b22);--red:#e6261f;--blue:light-dark(#0a5cff,#4d8bff);--amber:#ffb400;--green:#00a05a;--node:light-dark(#111418,#dfe4ea);--nodeink:light-dark(#fff,#0e1116)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,52px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(32px,4.6vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance;max-width:20ch}
+h2{font-weight:800;font-size:clamp(24px,2.6vw,32px);line-height:1.1;letter-spacing:-.015em;margin:0 0 10px;text-wrap:balance}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.top{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end;border-top:8px solid var(--ink);padding-top:22px}
+.lead{font-size:17px;color:var(--ink)}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 22px}
+.figs b{display:block;font-size:clamp(28px,3.4vw,40px);font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.figs span{font-size:14px;color:var(--mute)}
+.status{font-size:14px;color:var(--mute);margin-top:14px}
+.scroll{overflow-x:auto}
+#route{display:block;min-width:860px;height:150px;width:100%}
+#route .st{cursor:pointer}
+#route text{font:600 13px Figtree,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.fig{position:relative;height:260px;margin-top:6px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;color:var(--mute);margin:12px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px}
+.bar h2{flex:1 1 320px;margin:0}
+button{font:600 15px Figtree,sans-serif;min-height:44px;padding:0 16px;border-radius:22px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{background:var(--soft)}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 10px;border-radius:12px;background:var(--soft);border:1px solid var(--rule);margin-left:6px;white-space:nowrap}
+.cols{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,4vw,52px);margin-top:18px}
+.math{font:15px/1.5 "JetBrains Mono",ui-monospace,monospace;background:var(--soft);border-left:4px solid var(--ink);padding:10px 14px;margin:0 0 14px;overflow-x:auto;white-space:pre}
+.roles{list-style:none;padding:0;margin:0 0 12px}
+.roles li{display:grid;grid-template-columns:88px minmax(0,1fr);gap:12px;padding:9px 0;border-top:1px solid var(--rule)}
+.roles li b{font-size:14px;display:flex;align-items:flex-start;gap:7px}
+.roles li b i{flex:none;width:12px;height:12px;border-radius:3px;margin-top:5px}
+.roles code,.note code{font:14px "JetBrains Mono",monospace;overflow-wrap:anywhere}
+.note{font-size:15px;color:var(--mute)}
+.passes{font-size:14px}
+.passes .h{display:flex;justify-content:space-between;gap:10px;color:var(--mute);border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:4px}
+.pr{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 4.2em;gap:10px;align-items:center;padding:3px 0}
+.pr .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr .k{height:12px;border-radius:2px;min-width:2px}
+.pr .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.empty{padding:14px;background:var(--soft);color:var(--mute)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(18px,3vw,40px)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{border-bottom:2px solid var(--ink);font-weight:700}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.soft{background:var(--soft)}
+@media(prefers-reduced-motion:no-preference){.flow{stroke-dasharray:6 6;animation:dash .9s linear infinite}}
+@keyframes dash{to{stroke-dashoffset:-12}}
+@media(max-width:760px){.top,.cols,.grid3{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.roles li{grid-template-columns:minmax(0,1fr);gap:2px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap top">
+  <div>
+    <h1>How one token is computed on a GeForce2 MX</h1>
+    <p class="lead">A GeForce2 has no shaders. Every step of the transformer is a configuration of its fixed pixel pipeline: the texture units fetch the data, the register combiners do the multiply-adds, the blender does max and add, and each result is a surface in video memory that the next pass reads as a texture. The Teensy only sends the command stream and reads back one dword per token.</p>
+  </div>
+  <div class="figs">
+    <div><b>1,813</b><span>render passes per token (about 660 with the 8 heads side by side)</span></div>
+    <div><b>131,035</b><span>pixels drawn per token</span></div>
+    <div><b>1 dword</b><span>read back by the Teensy: the next token id</span></div>
+    <div><b>74.7%</b><span>top-1 agreement with float32, bit-exact simulator</span></div>
+  </div>
+</div>
+<div class="wrap status">Numbers are for stories260K (dim 64, 5 layers, 8 heads, hidden 172, vocab 512), the token at position 63. The arithmetic is measured on the card and the simulator matches it on every entry; the on-card executor that runs the whole pass list is being built.</div>
+</header>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+  <div class="scroll"><svg id="route" role="img" aria-label="The route of one token through the forward pass"></svg></div>
+</div></section>
+
+<section class="band soft" id="detail"><div class="wrap">
+  <div class="bar">
+    <h2 id="sname">Step</h2>
+    <button id="prev" aria-label="Previous step">Previous</button>
+    <button id="next" aria-label="Next step">Next</button>
+    <button id="play" aria-pressed="false">Play</button>
+  </div>
+  <div class="fig" id="pipefig"><svg id="pipe" role="img" aria-label="NV11 pixel pipeline with the units used by this step lit"></svg></div>
+  <div class="legend">
+    <span><i style="background:var(--green)"></i>Teensy and command stream</span>
+    <span><i style="background:var(--node)"></i>Raster and VRAM</span>
+    <span><i style="background:var(--blue)"></i>Texture units and palettes</span>
+    <span><i style="background:var(--red)"></i>Register combiners</span>
+    <span><i style="background:var(--amber)"></i>Blender and alpha test</span>
+  </div>
+  <div class="cols">
+    <div>
+      <p id="what"></p>
+      <div class="math" id="math"></div>
+      <h3>Where it runs</h3>
+      <ul class="roles" id="roles"></ul>
+      <p class="note" id="note"></p>
+    </div>
+    <div class="passes">
+      <div class="h"><span id="ptitle">Passes</span><span id="ptot"></span></div>
+      <div id="plist"></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap grid3">
+  <div>
+    <h2>Numbers are bytes with a unit</h2>
+    <p>Every tensor is stored as 8-bit channels. Each has a fixed unit, the real value of one step, chosen by calibration. Activations are S8 (read as <code>u − 128</code>, so zero is exact); weights are E8 (read as <code>2u − 255</code>, twice the resolution); exp values and probabilities are U8.</p>
+  </div>
+  <div>
+    <h2>One rounding per stage, measured</h2>
+    <p>The combiners hold integers with 1.0 = 255, clamped to ±255. All products of a stage are summed exactly, then rounded once to nearest:</p>
+    <div class="math">r = floor((2·Σ + 255) / 510)</div>
+    <p>This matched every one of 65,536 entries on the card for multiply, DOT3, the ×2, ×4 and ×½ scales, and AB+CD.</p>
+  </div>
+  <div>
+    <h2>What stays on the Teensy</h2>
+    <p>For each token it sends the pass list, sets the embedding, cos/sin and cache rows to the position, and reads back one dword (about 4 µs). At load time it uploads the weights, tables and palettes. It does no arithmetic on activations: the card cannot turn a token id into a texture address by itself (no dependent reads before the GeForce3), and the id has to cross the link anyway to be printed.</p>
+  </div>
+</div></section>
+
+<section class="band soft"><div class="wrap">
+  <h2>The matvecs carry most of the pixels</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Op, all 5 layers</th><th>Unit doing the work</th><th class="n">Passes</th><th class="n">Pixels</th></tr></thead>
+    <tbody id="big"></tbody>
+  </table></div>
+  <p class="note" style="margin-top:12px">Time per token: with the commands streamed from the Teensy at 2 M dwords/s, a draw is about 25 µs, so about 45 ms per token (22 tok/s), or 16 ms with heads batched. With the command stream kept in VRAM and patched per token, fill rate decides. Measured fill is 63 Mpixel/s, so 131 K pixels is about 2 ms.</p>
+</div></section>
+
+<script>
+{
+const C={teensy:'var(--green)',push:'var(--green)',raster:'var(--node)',tex0:'var(--blue)',tex1:'var(--blue)',s0:'var(--red)',s1:'var(--red)',fin:'var(--red)',rop:'var(--amber)',vram:'var(--node)'};
+const NAMES={teensy:'Teensy',push:'FIFO',raster:'Raster',tex0:'Tex 0',tex1:'Tex 1',s0:'Stage 0',s1:'Stage 1',fin:'Final',rop:'Blend',vram:'VRAM'};
+const FULL={teensy:'Teensy + FPGA',push:'Pushbuffer',raster:'Raster',tex0:'Texture 0',tex1:'Texture 1',s0:'Combiner 0',s1:'Combiner 1',fin:'Final',rop:'Blender',vram:'VRAM'};
+const KC={s:'var(--red)',t:'var(--red)',p:'var(--blue)',b:'var(--amber)',w:'var(--node)',h:'var(--green)'};
+
+const gemv=(nm,rows,n)=>{const R=Math.ceil(rows/4),W=n/4,p=[];for(const c of 'RGBA')p.push([nm+' product, channel '+c,'s',R*W]);for(let w=W/2;w>=1;w/=2)p.push([nm+' reduce to '+w+' wide','t',R*w]);p.push([nm+' rescale','s',R]);return p};
+const tree=(nm,n,k)=>{const p=[];for(let w=n/2;w>=1;w/=2)p.push([nm+' '+w,k,w]);return p};
+const norm=nm=>[[nm+': x·s smoothing copy','s',16],[nm+': x²','s',64],...tree(nm+': sum of squares to','t',64,'t'),[nm+': x · rsqrt palette(sum)','p',16]];
+const GEMV_UNITS={push:'one draw per pass: texture offsets, combiner state, target, a quad',tex0:'weight texture W, E8, 4 consecutive weights per RGBA texel, one row of W per texel row',tex1:'x as a 1-texel-high texture stretched over every row',s0:'RGB: <code>DOT3(EXPAND(w.rgb), HALF_BIAS(x.rgb))</code>; alpha: <code>EXPAND(w.a)·HALF_BIAS(x.a) + HALF·ONE</code>',s1:'<code>spare0.rgb + spare0.a</code>: 4 multiply-adds, one rounding per pixel',rop:'colour mask R, G, B or A: four passes pack rows 4i…4i+3 into pixel row i',vram:'product image, then ping-pong scratch surfaces as the reduction tree halves the width'};
+
+const S=[
+{id:'embed',st:'Embed',name:'Embedding lookup',what:'The token becomes a 64-value vector: one row of the embedding table, which is also the classifier matrix.',math:'x = E[token]          E: 512 × 64, S8',units:{teensy:'writes the previous token id as the texture coordinate v of the next draw',raster:'interpolates v across the quad: every pixel samples the same row',tex0:'samples row <code>token</code> of the 512 × 64 embedding texture',vram:'embedding/classifier table, 32 KB, S8'},passes:[],note:'Zero passes: the lookup is a texture coordinate inside the next pass (the norm). The card cannot do this itself because a GeForce2 has no dependent texture reads.'},
+{id:'attn-norm',st:'Norm',layer:1,name:'RMSNorm',what:'Divide x by its root-mean-square. The squares and their sum run on the combiners; the reciprocal square root is a 256-entry lookup table.',math:'x̂ = x / sqrt(mean(x²) + ε)        (gain g folded into the next W)',units:{tex0:'x, and in the tree the left half of the previous surface',tex1:'the right half of the same surface (offset w/2); in the last pass, the sum byte read as an INDEX8 texture through the rsqrt palette',s0:'<code>x·x</code>; tree level <code>HALF_BIAS(a)·ONE + HALF_BIAS(b)·ONE</code> (exact sum, or ×½ average)',s1:'re-bias <code>+ HALF</code> so the result is stored S8',vram:'ping-pong scratch, rsqrt palette (1 KB per norm site)'},passes:norm('norm'),note:'The palette is built once by the host for the calibrated unit of that norm site, so rsqrt costs no extra pass: it happens in the texture fetch.'},
+{id:'qkv',st:'Q K V',layer:1,name:'GEMV: q, k and v projections',what:'Three matrix-vector products. Each is a product pass per channel (DOT3 plus alpha gives 4 multiply-adds per pixel), then a reduction tree that halves the width each pass, then a rescale.',math:'q = [Wq; Wq_sw] x    128 × 64\nk = [Wk; Wk_sw] x     64 × 64\nv = Wv x              32 × 64',units:GEMV_UNITS,passes:[...gemv('q',128,64),...gemv('k',64,64),...gemv('v',32,64)],note:'Wq_sw is Wq with rows swapped in pairs and negated, so the RoPE partner of q comes out of the same matvec. 1/√head_dim is folded into Wq.'},
+{id:'rope',st:'RoPE',layer:1,name:'Rotary position embedding',what:'Rotate each (q, k) pair by an angle that depends on the position: two multiplies by a cos and a sin table, then an add.',math:'q′ = q·cos[pos] + q_sw·sin[pos]\nk′ = k·cos[pos] + k_sw·sin[pos]',units:{teensy:'sets the texture row of the cos and sin tables to pos',tex0:'q (or k), S8',tex1:'cos / sin table, E8, 512 positions × 64, row = pos',s0:'<code>HALF_BIAS(q)·EXPAND(cos)</code>, then the add pass <code>HALF_BIAS(a)·ONE + HALF_BIAS(b)·ONE</code>',vram:'cos/sin tables, 64 KB'},passes:[['q·cos','s',16],['q_sw·sin','s',16],['q add','s',16],['k·cos','s',8],['k_sw·sin','s',8],['k add','s',8]]},
+{id:'kv',st:'Cache',layer:1,name:'KV cache write',what:'Render this position\'s k and v into row pos of the cache surfaces. The cache is just a texture that grows by one row per token.',math:'K[pos] = k′      V[pos] = v',units:{teensy:'sets the target row to pos',raster:'a 1-pixel-high quad at row pos',tex0:'k′ or v',s0:'pass through, plus the per-key correction byte <code>Σ k</code> used by the scores',vram:'KV cache: 5 layers × 512 positions × 32, S8, 160 KB, filling row by row on screen'},passes:[['k′ → K row pos, with correction byte','w',8],['v → V row pos','w',8]]},
+{id:'scores',st:'Scores',layer:1,name:'Attention scores q·K',what:'For each head, the dot product of q with every cached key. Same product-then-tree pattern as a matvec, with keys as the rows.',math:'s_t = q_h · K[t]       t = 0…pos, 8 dims per head',units:{tex0:'q of this head stretched over all rows, read with EXPAND',tex1:'the K cache, rows 0…pos, read with EXPAND (products 4× finer)',s0:'one product per channel, <code>EXPAND(q)·EXPAND(k)</code>',s1:'removes the per-key term with the stored correction byte',vram:'scores surface, 64 × 1 per head'},passes:[['product q·K, 64 keys × 8 dims','s',512],['reduce to 4 wide','t',256],['reduce to 2 wide','t',128],['reduce to 1 wide','t',64],['rescale to the head\'s score window','s',64]],perHead:1},
+{id:'softmax',st:'Softmax',layer:1,name:'Softmax',what:'Max by blending, subtract, exponent and log through palettes, then p = exp(−(d + lse)). No division anywhere.',math:'m = max s     d = m − s\nlse = log Σ exp(−d)\np = exp(−(d + lse))     U8',units:{tex0:'d read as INDEX8 through the exp palette; the tree sums through the log palette',tex1:'right half of the surface for each tree level',s0:'<code>HALF_BIAS(m)·ONE − HALF_BIAS(s)·ONE</code>: exact, ≥ 0',rop:'<b>MAX</b> blend equation: the max tree is blending, not arithmetic; MAX also picks the better of the two lse estimates',vram:'exp and log palettes per head window'},passes:[...tree('max tree to',64,'b'),['d = m − s','s',64],...tree('sum tree (exact) to',64,'t'),...tree('avg tree to',64,'t'),['lse: log palettes + MAX blend','b',1],['d + lse','s',64],['p = exp palette(d + lse)','p',64]],perHead:1,note:'Two trees because an exact sum can saturate and an average loses resolution: each goes through its own log palette and the MAX blend keeps the right one.'},
+{id:'pv',st:'p·V',layer:1,name:'Weighted sum p·V',what:'Each head\'s output is the probability-weighted sum of the cached values.',math:'o_h = Σ_t p_t · V[t]',units:{tex0:'p, U8 (unit 1/255), stretched',tex1:'the V cache read with rows and columns swapped, so each output row walks the positions',s0:'<code>p · HALF_BIAS(v)</code>, then tree levels',vram:'head outputs side by side: 32 values'},passes:[['product p·V, 8 dims × 64 keys','s',512],...tree('reduce to',64,'t').map(r=>[r[0],r[1],r[2]*8]),['rescale','s',8]],perHead:1},
+{id:'wo',st:'Wo + add',layer:1,name:'GEMV Wo, then residual add',what:'Project the concatenated heads back to 64 values and add to the residual stream.',math:'x = x + Wo · o        Wo: 64 × 64',units:{...GEMV_UNITS,s1:'<code>spare0.rgb + spare0.a</code>; in the add pass <code>(ya·ca + yb·cb)·gain/255</code> with two constant colours rescaling both inputs into the residual unit'},passes:[...gemv('wo',64,64),['residual add','s',16]]},
+{id:'ffn-norm',st:'Norm',layer:1,name:'RMSNorm before the FFN',what:'The same norm as before attention, with its own palette and units.',math:'x̂ = x / sqrt(mean(x²) + ε)',units:{tex0:'x and tree halves',tex1:'tree halves; rsqrt palette in the last pass',s0:'squares and tree sums',vram:'scratch, rsqrt palette'},passes:norm('norm')},
+{id:'w13',st:'W1 W3',layer:1,name:'GEMV: W1 and W3',what:'Two 172 × 64 matvecs into the hidden layer, the largest after W2.',math:'h1 = W1 x̂      h3 = W3 x̂      172 × 64 each',units:GEMV_UNITS,passes:[...gemv('w1',172,64),...gemv('w3',172,64)]},
+{id:'swiglu',st:'SwiGLU',layer:1,name:'SwiGLU',what:'SiLU is a lookup table: h1 is read as palette indices, and the palette returns silu(h1) as E8. One multiply with h3.',math:'h = silu(h1) · h3',units:{tex0:'h1 read as INDEX8 through the SiLU palette (E8 out)',tex1:'h3, S8',s0:'<code>EXPAND(silu)·HALF_BIAS(h3)</code>',vram:'SiLU palette per layer'},passes:[['silu palette(h1) · h3','p',43]]},
+{id:'w2',st:'W2 + add',layer:1,name:'GEMV W2, then residual add',what:'Back down from 172 to 64 (padded to 256 columns) and add to the residual stream. The largest matvec in a layer.',math:'x = x + W2 · h        W2: 64 × 172 (padded to 256)',units:GEMV_UNITS,passes:[...gemv('w2',64,256),['residual add','s',16]]},
+{id:'logits',st:'Logits',name:'Final norm and classifier',what:'After the 5 layers: one more norm, then the 512 × 64 classifier, which shares its weights with the embedding.',math:'logits = E · rmsnorm(x)      512 × 64',units:{...GEMV_UNITS,tex0:'the embedding table again, now as the classifier weights'},passes:[...norm('final norm'),...gemv('cls',512,64)]},
+{id:'argmax',st:'Argmax',name:'Argmax and readback',what:'A MAX-blend tree finds the largest logit. One more pass writes each logit\'s index, but alpha test EQUAL lets only the winner through. The Teensy reads that one dword.',math:'token = argmax(logits)',units:{teensy:'waits for the notifier, reads 1 dword (about 4 µs), prints the token, and feeds it to the next token\'s embedding',tex0:'logits; in the last pass also the index texture',s0:'the logit into alpha, the index (two bytes) into colour',rop:'<b>MAX</b> blend for the tree; <b>ALPHA_FUNC EQUAL</b> to the max, so one pixel survives',vram:'one dword: the token id'},passes:[...tree('MAX blend to',512,'b'),['write index where logit = max','b',512],['Teensy reads 1 dword','h',1]]}
+];
+
+const $=id=>document.getElementById(id);
+let cur=0,timer=null;
+
+const route=$('route');
+function drawRoute(){
+  const W=route.clientWidth||860,m=50,y=62,n=S.length,dx=(W-2*m)/(n-1);
+  const xs=S.map((_,i)=>m+i*dx);
+  const l0=S.findIndex(s=>s.layer),l1=S.length-1-[...S].reverse().findIndex(s=>s.layer);
+  let h=`<path d="M${xs[l0]-dx/2} 30 V22 H${xs[l1]+dx/2} V30" fill="none" stroke="var(--mute)" stroke-width="2"/><text x="${(xs[l0]+xs[l1])/2}" y="16" text-anchor="middle">× 5 layers</text>`;
+  h+=`<line x1="${xs[0]}" y1="${y}" x2="${xs[n-1]}" y2="${y}" stroke="var(--red)" stroke-width="10" stroke-linecap="round"/>`;
+  h+=S.map((s,i)=>{const on=i===cur;return `<g class="st" data-i="${i}" tabindex="0" role="button" aria-label="${s.name}"><circle cx="${xs[i]}" cy="${y}" r="${on?14:9}" fill="${on?'var(--ink)':'var(--bg)'}" stroke="var(--ink)" stroke-width="4"/><text x="${xs[i]}" y="${i%2?y+44:y+30}" text-anchor="middle" style="font-weight:${on?800:600}">${s.st}</text><rect x="${xs[i]-dx/2}" y="${y-24}" width="${dx}" height="90" fill="transparent"/></g>`}).join('');
+  route.innerHTML=h;
+}
+route.addEventListener('click',e=>{const g=e.target.closest('.st');if(g)go(+g.dataset.i)});
+route.addEventListener('keydown',e=>{const g=e.target.closest('.st');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go(+g.dataset.i)}});
+const rro=new ResizeObserver(drawRoute);rro.observe(route);
+
+const pipe=$('pipe'),pfig=$('pipefig');
+const ORDER=['teensy','push','raster','tex0','s0','s1','fin','rop','vram'];
+const EDGES=[['teensy','push'],['push','raster'],['raster','tex0'],['raster','tex1'],['tex0','s0'],['tex1','s0'],['s0','s1'],['s1','fin'],['fin','rop'],['rop','vram']];
+function drawPipe(){
+  const W=pipe.clientWidth,narrow=W<600,want=narrow?620:250;
+  if(pfig.offsetHeight!==want){pfig.style.height=want+'px';return}
+  const H=pipe.clientHeight,u=S[cur].units,P={};
+  if(!narrow){
+    const cw=(W-20)/9,bw=Math.min(116,cw-12),bh=50,cy=H/2-24;
+    ORDER.forEach((k,i)=>{const x=10+cw*i+(cw-bw)/2;if(k==='tex0'){P.tex0=[x,cy-bh/2-34,bw,bh];P.tex1=[x,cy-bh/2+34,bw,bh]}else P[k]=[x,cy-bh/2,bw,bh]});
+  }else{
+    const bw=Math.min(150,W/2-24),bh=40,rh=(H-90)/9;
+    ORDER.forEach((k,i)=>{const y=10+rh*i;if(k==='tex0'){P.tex0=[W/2-bw-8,y,bw,bh];P.tex1=[W/2+8,y,bw,bh]}else P[k]=[W/2-bw/2,y,bw,bh]});
+  }
+  const on=k=>!!u[k]||(k==='raster')||(k==='push')||(k==='s1'&&!!u.s0)||(k==='fin'&&!!u.s0)||(k==='vram');
+  const ctr=(k,side)=>{const [x,y,w,h]=P[k];return side==='r'?[x+w,y+h/2]:side==='l'?[x,y+h/2]:side==='b'?[x+w/2,y+h]:[x+w/2,y]};
+  let g='<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--mute)"/></marker></defs>';
+  for(const [a,b] of EDGES){const A=ctr(a,narrow?'b':'r'),B=ctr(b,narrow?'t':'l'),act=on(a)&&on(b);g+=`<path d="M${A[0]} ${A[1]} L${B[0]} ${B[1]}" stroke="${act?'var(--ink)':'var(--rule)'}" stroke-width="${act?3:2}" fill="none" class="${act?'flow':''}" marker-end="url(#ah)"/>`}
+  const V=P.vram,T=P[narrow?'tex1':'tex1'];
+  if(!narrow){const x1=V[0]+V[2]/2,y1=V[1]+V[3],x2=T[0]+T[2]/2,y2=T[1]+T[3],yb=H-30;g+=`<path d="M${x1} ${y1} V${yb} H${x2} V${y2+4}" fill="none" stroke="var(--blue)" stroke-width="3" class="flow" marker-end="url(#ah)"/><text x="${(x1+x2)/2}" y="${yb+20}" text-anchor="middle" style="font:500 13px Figtree;fill:var(--mute)">the surface just written is the next pass's texture</text>`}
+  else{const x1=V[0],y1=V[1]+V[3]/2,x2=T[0]+T[2],xr=W-10;g+=`<path d="M${V[0]+V[2]} ${y1} H${xr} V${T[1]+T[3]/2} H${x2+4}" fill="none" stroke="var(--blue)" stroke-width="3" class="flow" marker-end="url(#ah)"/><text x="${W/2}" y="${H-16}" text-anchor="middle" style="font:500 13px Figtree;fill:var(--mute)">the surface just written is the next pass's texture</text>`}
+  for(const k of Object.keys(P)){const [x,y,w,h]=P[k],a=on(k),c=C[k],dark=(k==='rop');g+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${a?c:'var(--bg)'}" stroke="${a?c:'var(--rule)'}" stroke-width="2"/><text x="${x+w/2}" y="${y+h/2+5}" text-anchor="middle" style="font:700 14px Figtree;fill:${a?(dark?'#111':(k==='raster'||k==='vram'?'var(--nodeink)':'#fff')):'var(--mute)'}">${NAMES[k]}</text>`}
+  pipe.innerHTML=g;
+}
+const pro=new ResizeObserver(drawPipe);pro.observe(pipe);
+
+function render(){
+  const s=S[cur];
+  $('sname').innerHTML=s.name+(s.layer?'<span class="tag">every layer</span>':'')+(s.perHead?'<span class="tag">per head</span>':'');
+  $('what').textContent=s.what;
+  $('math').textContent=s.math;
+  $('roles').innerHTML=Object.keys(FULL).filter(k=>s.units[k]).map(k=>`<li><b><i style="background:${C[k]}"></i>${FULL[k]}</b><span>${s.units[k]}</span></li>`).join('');
+  $('note').textContent=s.note||'';
+  const ps=s.passes,mx=Math.max(1,...ps.map(p=>p[2])),tot=ps.reduce((a,p)=>a+p[2],0);
+  $('ptitle').textContent=ps.length?`${ps.length} passes`+(s.layer?', one layer':'')+(s.perHead?', one head':''):'Passes';
+  $('ptot').textContent=ps.length?tot.toLocaleString('en-GB')+' pixels':'';
+  $('plist').innerHTML=ps.length?ps.map(p=>`<div class="pr"><span class="t" title="${p[0]}">${p[0]}</span><span class="k" style="width:${Math.max(1,100*p[2]/mx)}%;background:${KC[p[1]]}"></span><span class="n">${p[2].toLocaleString('en-GB')}</span></div>`).join(''):'<div class="empty">No pass of its own: it rides inside the next draw.</div>';
+  drawRoute();drawPipe();
+  if(location.hash!=='#'+s.id)history.replaceState(null,'','#'+s.id);
+}
+function go(i){cur=(i+S.length)%S.length;render()}
+$('prev').onclick=()=>go(cur-1);
+$('next').onclick=()=>go(cur+1);
+$('play').onclick=()=>{const b=$('play');if(timer){clearInterval(timer);timer=null;b.setAttribute('aria-pressed','false');b.textContent='Play'}else{timer=setInterval(()=>go(cur+1),4000);b.setAttribute('aria-pressed','true');b.textContent='Pause'}};
+document.addEventListener('keydown',e=>{if(e.target.closest('input,textarea'))return;if(e.key==='ArrowRight')go(cur+1);if(e.key==='ArrowLeft')go(cur-1)});
+const fromHash=()=>{const i=S.findIndex(s=>'#'+s.id===location.hash);if(i>=0&&i!==cur){cur=i;render()}};
+window.addEventListener('hashchange',fromHash);
+
+const BIG=[['W2 product (dot4)','Register combiners: DOT3 + alpha',20,20480],['W1 / W3 product','Register combiners: DOT3 + alpha',40,27520],['q product','Register combiners: DOT3 + alpha',20,10240],['Classifier product','Register combiners: DOT3 + alpha',4,8192],['Softmax max trees','Blender: MAX equation',240,2520],['Softmax sum trees','Combiners + log palettes',480,5040],['p·V reduce','Register combiners',240,5040]];
+$('big').innerHTML=BIG.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td class="n">${r[2].toLocaleString('en-GB')}</td><td class="n">${r[3].toLocaleString('en-GB')}</td></tr>`).join('');
+
+const i0=S.findIndex(s=>'#'+s.id===location.hash);cur=i0>=0?i0:2;render();
+}
+</script>
+</body>
+</html>
