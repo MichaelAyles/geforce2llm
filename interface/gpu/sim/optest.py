@@ -5,7 +5,7 @@ accumulated upstream".   python3 optest.py [--layer 0] [--pos 20]"""
 import argparse
 import numpy as np
 import gpusim as G
-from model import load_checkpoint, Tokenizer, FloatModel
+from model import load_net, FloatModel
 from gpu_model import GPUModel, Q, quant
 from compare import sample_stream, site_stats
 
@@ -14,31 +14,25 @@ def rel(a, b):
     return float(np.linalg.norm(a - b) / max(np.linalg.norm(b), 1e-12))
 
 
-def build(cal_len=80, opts=None, hw=None):
-    cfg, w = load_checkpoint()
-    tok = Tokenizer(vocab_size=cfg.vocab_size)
+def build(cal_len=80, opts=None, hw=None, net="260K"):
+    cfg, w, tok = load_net(net)
     fm = FloatModel(cfg, w)
     rng = np.random.default_rng(1)
     streams = [sample_stream(fm, tok, p, cal_len, 0, rng) for p in ["Once upon a time", "The little dog"]]
     cal = site_stats(fm, streams, cfg)
     gm = GPUModel(cfg, w, cal, hw, opts)
-    gm.calib_mode = True
-    for s in streams:
-        gm.reset()
-        for pos in range(len(s) - 1):
-            gm.forward(s[pos], pos, {})
-    gm.calib_mode = False
-    gm.finish_calibration()
+    gm.calibrate(streams)
     return cfg, w, tok, fm, gm, streams
 
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--net", default="260K")
     ap.add_argument("--layer", type=int, default=0)
     ap.add_argument("--pos", type=int, default=20)
     ap.add_argument("--exact-scores", action="store_true")
     a = ap.parse_args()
-    cfg, w, tok, fm, gm, streams = build()
+    cfg, w, tok, fm, gm, streams = build(net=a.net)
     gm.o["exact_scores"] = a.exact_scores
     hw, l, P = gm.hw, a.layer, f"L{a.layer}."
     f = gm.fac

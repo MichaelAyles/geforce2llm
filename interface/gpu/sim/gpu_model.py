@@ -29,6 +29,7 @@ Dot products (matvec, attention scores, attention x V), the bulk of the work:
 """
 import numpy as np
 import gpusim as G
+import codebook as CB
 from gpusim import (EXPAND_NORMAL, HALF_BIAS_NORMAL, UNSIGNED_IDENTITY, stage, final,
                     blend, palette)
 from model import rope_tables
@@ -52,6 +53,25 @@ def pow2(n):
     while p < n:
         p *= 2
     return p
+
+
+def nlev(w):
+    """reduction levels for width w: each level halves, rounding up (an odd width pairs its
+    last column with a zero texel: the surface keeps one zero column past the data)"""
+    n = 0
+    while w > 1:
+        w = (w + 1) // 2
+        n += 1
+    return n
+
+
+def fold(cur):
+    """one exact level of the reduction tree on real values (calibration)"""
+    w = cur.shape[-1]
+    if w % 2:
+        cur = np.concatenate([cur, np.zeros(cur.shape[:-1] + (1,))], axis=-1)
+        w += 1
+    return cur[..., :w // 2] + cur[..., w // 2:]
 
 
 class Q:
@@ -152,7 +172,11 @@ def pass_pair(hw, a, b, op, fmt):
 
 def tree(hw, img, ops, fmt, log, name, rows_px):
     w = img.shape[-1]
+    zero = 128 if fmt == "S8" else 0
     for op in ops:
+        if w % 2:
+            img = np.concatenate([img, np.full(img.shape[:-1] + (1,), zero, np.uint8)], axis=-1)
+            w += 1
         h = w // 2
         img = pass_pair(hw, img[..., :h], img[..., h:w], op, fmt)
         log.add(name, "reduce" if op != "max" else "max", rows_px * h,
@@ -186,8 +210,8 @@ class DotPlan:
     rounding (N/12) plus, per avg level, (N/2^l)(1/12 + 1/16) in that level's step, all
     scaled by 1/gain."""
 
-    def __init__(self, name, clip=1e-4, min_gain=0.25):
-        self.name, self.clip, self.min_gain = name, clip, min_gain
+    def __init__(self, name, clip=1e-4, min_gain=0.25, headroom=1.0):
+        self.name, self.clip, self.min_gain, self.headroom = name, clip, min_gain, headroom
         self.qprod, self.qlev, self.plan = {}, {}, {}
 
     def observe(self, P, levels):
@@ -198,6 +222,7 @@ class DotPlan:
         self.qlev[w] = q if old is None else [max(a, b) for a, b in zip(old, q)]
 
     def finish(self, limit=127.0):
+        limit = limit / self.headroom
         for w, q in self.qlev.items():
             best = None
             for g in GAINS:
@@ -226,7 +251,7 @@ class DotPlan:
             return self.plan[w]
         ws = sorted(self.plan)
         big = [x for x in ws if x >= w]
-        n = int(np.log2(w))
+        n = nlev(w)
         if big:
             g, o = self.plan[big[0]]
             return g, o[len(o) - n:]
@@ -250,15 +275,29 @@ class GPUModel:
       dot4    4 products per pixel summed in the combiners (DOT3 + alpha) instead of one
       win     softmax window: scores further than this below the token's max are clamped
       clip    fraction of calibration products / partial sums allowed to saturate
+      w4      groups stored at 4 bits through an INDEX8 codebook palette (codebook.py):
+              "layers", "cls", "emb".  4-bit matrices do 2 MACs per product pixel (dot2)
+      rope_swizzle  q_sw / k_sw (the RoPE partner, swapped and negated) made from q / k by
+              channel-routing passes instead of stored as extra weight rows
+      headroom      reduction planning: partial sums (at the calibration quantile) must stay
+                    below 127/headroom, so text unlike the calibration set saturates less
+      snap_rows     per-row weight units chosen so every rescale byte is an exact integer
+      bias_cal      the reduction trees' rounding offset measured (calibrate()) instead of
+                    predicted
+      odd_tree      reductions over any width (odd widths pair the last column with zero)
+                    instead of padding to a power of two
     """
 
     def __init__(self, cfg, w, cal, hw=None, opts=None):
         self.cfg, self.hw, self.cal = cfg, hw or G.HW(), cal
         self.o = dict(margin=1.0, per_row=True, clip=1e-4, alpha=0.75, dot4=True, win=12.0,
-                      head_units=True, score_expand=True)
+                      head_units=True, score_expand=True, odd_tree=True,
+                      w4=(), rope_swizzle=True, rms_dual=False,
+                      headroom=1.0, snap_rows=True, bias_cal=True)
         self.o.update(opts or {})
         self.log = G.PassLog()
-        self.plans, self.luts = {}, {}
+        self.plans, self.luts, self.consts = {}, {}, {}
+        self.dot_units, self.tbias, self.bias_mode, self.bias_acc = {}, {}, False, {}
         self.calib_mode = False
         c = cfg
         hs, L, n = c.head_size, c.n_layers, c.dim
@@ -315,8 +354,11 @@ class GPUModel:
             # attention-input smoothing (an extra pass x/s before the RMSNorm normalise)
             sa = smooth(V[P + "attn_norm_n"], colmax(Wq, Wk, Wv))
             Wq, Wk, Wv = Wq * sa, Wk * sa, Wv * sa
-            W[P + "q"] = np.concatenate([Wq, swap_rows(Wq)])
-            W[P + "k"] = np.concatenate([Wk, swap_rows(Wk)])
+            if self.o["rope_swizzle"]:
+                W[P + "q"], W[P + "k"] = Wq, Wk
+            else:
+                W[P + "q"] = np.concatenate([Wq, swap_rows(Wq)])
+                W[P + "k"] = np.concatenate([Wk, swap_rows(Wk)])
             W[P + "v"], W[P + "wo"] = Wv, Wo
             self.fac[P + "attn_s"] = 1.0 / sa
             U[P + "attn_x"] = unit_of(V[prev] / sa)
@@ -326,8 +368,9 @@ class GPUModel:
             def per_head(v, nh):
                 hm = np.abs(v).reshape(nh, hs).max(axis=1) if self.o["head_units"] else np.full(nh, np.abs(v).max())
                 return np.repeat(np.maximum(hm * m, 1e-12) / 127.0, hs)
-            U[P + "q_both"] = np.tile(per_head(V[P + "q"] * isq * cq, c.n_heads), 2)
-            U[P + "k_both"] = np.tile(per_head(V[P + "k"] / cc, c.n_kv_heads), 2)
+            nt = 1 if self.o["rope_swizzle"] else 2
+            U[P + "q_both"] = np.tile(per_head(V[P + "q"] * isq * cq, c.n_heads), nt)
+            U[P + "k_both"] = np.tile(per_head(V[P + "k"] / cc, c.n_kv_heads), nt)
             U[P + "v"] = unit_of(V[P + "v"] / sv)
             U[P + "q_rope_s"] = per_head(V[P + "q_rope"] * isq * cq, c.n_heads)
             U[P + "k_rope"] = per_head(V[P + "k_rope"] / cc, c.n_kv_heads)
@@ -371,18 +414,31 @@ class GPUModel:
         U["emb"] = s8_unit(np.abs(w["emb"]).max())
         self.U = U
         # weights as E8 textures (odd codes 2u-255) with a per-row unit
-        self.Wu, self.Wunit, self.Wf = {}, {}, {}
+        self.Wu, self.Wunit, self.Wf, self.cb = {}, {}, {}, {}
+        w4 = set(self.o["w4"])
         for k, M in W.items():
             M = np.asarray(M, np.float64)
             if self.o["per_row"]:
                 un = np.maximum(np.abs(M).max(axis=1), 1e-12) / 255.0
             else:
                 un = np.full(M.shape[0], np.abs(M).max() / 255.0)
-            self.Wu[k] = quant(M / un[:, None], 1.0, "E8")
-            self.Wunit[k] = un
+            if ("cls" if k == "cls" else "layers") in w4:
+                self.Wu[k], self.Wunit[k], lev, _ = CB.quantise(M, 16, un)
+                self.cb[k] = lev
+            else:
+                self.Wu[k] = quant(M / un[:, None], 1.0, "E8")
+                self.Wunit[k] = un
             self.Wf[k] = M
         self.half_range = set()
-        self.emb_u = quant(w["emb"], U["emb"])
+        if "emb" in w4:
+            # INDEX8 nibble pairs -> E8 codebook codes, times a per-token constant colour
+            # (the row's scale, set by the Teensy with the texcoords) -> S8 at the emb unit
+            self.emb_cb, self.emb_rowunit, self.emb_lev, _ = CB.quantise(w["emb"], 16)
+            self.emb_u = None
+            cf, self.emb_gain = const_for(self.hw, self.emb_rowunit, U["emb"])
+            self.emb_rowbyte = byte_near(cf)
+        else:
+            self.emb_u = quant(w["emb"], U["emb"])
         cos, sin = rope_tables(c)
         self.trig_unit = 1.0 / 255.0                                     # E8: +-1 exact
         self.cos_u = quant(np.repeat(cos, 2, axis=1), self.trig_unit, "E8")
@@ -399,7 +455,8 @@ class GPUModel:
 
     def plan(self, name):
         if name not in self.plans:
-            self.plans[name] = DotPlan(name, self.o["clip"], 0.5 if name in self.Wu else 0.25)
+            self.plans[name] = DotPlan(name, self.o["clip"], 0.5 if name in self.Wu else 0.25,
+                                       self.o["headroom"])
         return self.plans[name]
 
     def finish_calibration(self):
@@ -416,10 +473,65 @@ class GPUModel:
                     if g < 1:
                         un = self.Wunit[name] * 2.0
                         Wf = self.Wf[name]
-                        self.Wu[name] = quant(Wf / un[:, None], 1.0, "E8")
+                        if name in self.cb:
+                            self.Wu[name], _, self.cb[name], _ = CB.quantise(Wf, 16, un)
+                        else:
+                            self.Wu[name] = quant(Wf / un[:, None], 1.0, "E8")
                         self.Wunit[name] = un
                         p.plan[w_] = (1, ops)
                         self.half_range.add(name)
+        if self.o["snap_rows"]:
+            self.snap_row_units()
+
+    def snap_row_units(self):
+        """Make every rescale byte exact: the rescale multiplies row r's sum by a byte c_r
+        (unit_y_r * 255 / (Gn * out_r) rounded), so a rounded c_r scales the whole row by up
+        to 1/(2 c_r) -- 3-5 % for the typical c ~ 20 when row scales vary.  Instead pick the
+        integer c_r first (the smallest one whose unit still holds the row's largest weight)
+        and quantise the row with the unit that c_r implies.  Free: same passes, same bytes."""
+        O = self.hw.one
+        for name, (ux, out_unit) in self.dot_units.items():
+            if name not in self.Wu:
+                continue
+            p = self.plans[name]
+            (W_, (g, ops)), = p.plan.items()
+            g = max(g, 1)
+            nav = 2 ** ops.count("avg")
+            ideal = self.Wunit[name]
+            unit_y = O * ideal * ux / g * nav
+            cfl, Gn = const_for(self.hw, unit_y, out_unit)
+            K = Gn * np.asarray(out_unit) * g / (O * O * ux * nav)        # row unit per step of c
+            c = np.ceil(ideal / K - 1e-9)
+            if c.max() > 255:
+                continue
+            un = np.maximum(c, 1) * K
+            if name in self.cb:
+                self.Wu[name], _, self.cb[name], _ = CB.quantise(self.Wf[name], 16, un)
+            else:
+                self.Wu[name] = quant(self.Wf[name] / un[:, None], 1.0, "E8")
+            self.Wunit[name] = un
+
+    def calibrate(self, streams, bias_streams=2):
+        """all calibration phases on token streams (units are already set from float stats):
+        1. ranges of every dot product's partial sums -> gain and sum/avg schedules;
+        2. weights re-stored (half range, snapped row units);
+        3. the reduction trees' rounding offset measured on the first streams, so the
+           rescale pass removes the offset the card really produces"""
+        self.calib_mode = True
+        for s in streams:
+            self.reset()
+            for pos in range(len(s) - 1):
+                self.forward(s[pos], pos, {})
+        self.calib_mode = False
+        self.finish_calibration()
+        if self.o["bias_cal"] and bias_streams:
+            self.bias_mode, self.bias_acc = True, {}
+            for s in streams[:bias_streams]:
+                self.reset()
+                for pos in range(len(s) - 1):
+                    self.forward(s[pos], pos, {})
+            self.bias_mode = False
+            self.tbias = {k: v[0] / max(v[1], 1) for k, v in self.bias_acc.items()}
 
     # ------------------------------------------------------------------------------------
     def dot(self, name, M, x, out_unit, out_off=0.0, mask_fn=None, k4=None, expand=False):
@@ -429,7 +541,7 @@ class GPUModel:
         rows, n = M.u.shape
         if k4 is None:
             k4 = 4 if self.o["dot4"] else 1
-        npad = max(pow2(n), k4)
+        npad = -(-n // k4) * k4 if self.o["odd_tree"] else max(pow2(n), k4)
         p = self.plan(name)
         if expand:
             # S8 operands read with EXPAND_NORMAL: register 2y+1 (4x finer products than
@@ -446,37 +558,43 @@ class GPUModel:
             rx = np.concatenate([rx, np.zeros(npad - n, np.int64)])
         rows_px = (rows + 3) // 4
         W = npad // k4
-        if k4 == 4:      # one row per pixel: four colour-masked passes fill R, G, B, A
+        if k4 in (2, 4):  # one row per pixel: four colour-masked passes fill R, G, B, A
             for _ in range(4):
-                log.add(name, "product(dot4)", rows_px * W)
+                log.add(name, f"product(dot{k4})", rows_px * W)
         else:            # four rows per pixel (one per channel), one MAC each
             log.add(name, "product", rows_px * W)
         um = np.broadcast_to(np.asarray(u_m, np.float64), (rows,))
         if self.calib_mode:
+            self.dot_units[name] = (u_x, out_unit)
             P = (rm * rx[None, :]).reshape(rows, W, k4).sum(-1) / O
             real = P.sum(1) * O * um * u_x
             if expand:
                 real = (P.sum(1) * O + rowcorr) * um * u_x
             keep = mask_fn(real) if mask_fn is not None else np.ones(rows, bool)
             if keep.any():
-                lev, cur, w_ = [], P[keep], W
-                while w_ > 1:
-                    cur = cur[:, :w_ // 2] + cur[:, w_ // 2:w_]; w_ //= 2
+                lev, cur = [], P[keep]
+                while cur.shape[-1] > 1:
+                    cur = fold(cur)
                     lev.append(cur)
                 p.observe(P[keep], lev)
-            for _ in range(int(np.log2(W))):
+            for _ in range(nlev(W)):
                 log.add(name, "reduce", rows_px * W)
             log.add(name, "rescale", rows_px)
             return Q(quant(real - out_off, out_unit), out_unit, "S8", out_off)
         g, ops = p.get(W)
-        if k4 == 4:
+        if k4 in (2, 4):
             g = max(g, 1)                # (gain 1/2 matrices were re-stored at half range)
-            img = pass_dot4(hw, rm.reshape(rows, W, 4), rx.reshape(1, W, 4), g)
+            if k4 == 2:                  # palette texel (c_i, c_j, -, -), x texel (a, b, 0, 0)
+                zm = np.zeros((rows, W, 2), np.int64)
+                img = pass_dot4(hw, np.concatenate([rm.reshape(rows, W, 2), zm], -1),
+                                np.concatenate([rx.reshape(1, W, 2), zm[:1]], -1), g)
+            else:
+                img = pass_dot4(hw, rm.reshape(rows, W, 4), rx.reshape(1, W, 4), g)
         else:
             img = pass_mul(hw, rm, rx[None, :], g, "S8")
         yf = tree(hw, img, ops, "S8", log, name, rows_px)
         unit_y = O * um * u_x / g * 2 ** ops.count("avg")       # real per step of yf
-        bias = tree_bias(hw, ops, 0.0)                             # expected offset of yf
+        bias = self.tbias.get((name, W), tree_bias(hw, ops, 0.0))  # expected offset of yf
         cfl, Gn = const_for(hw, unit_y, out_unit)                # rescale constant per row
         cb = byte_near(cfl)
         corr = bias * np.mean(cb.astype(np.float64) * Gn / O)    # in output steps
@@ -485,14 +603,24 @@ class GPUModel:
             # per-row correction: a byte per key written with the key (exact sum of its
             # registers, in yf steps, rounded), added in this same stage as C*D
             ry = ry + np.round(rowcorr * g / (O * 2 ** ops.count("avg"))).astype(np.int64)
+        if self.bias_mode:          # measure the tree's real offset against exact arithmetic
+            ex = (rm * rx[None, :]).sum(1) + (rowcorr if expand else 0)
+            e = ry - ex * g / (O * 2 ** ops.count("avg"))
+            keep = np.abs(ry) < 120                      # (not saturated)
+            a0, a1 = self.bias_acc.get((name, W), (0.0, 0))
+            self.bias_acc[(name, W)] = (a0 + float(e[keep].sum()), a1 + int(keep.sum()))
         out = pass_mul(hw, ry, hw.tex(cb), Gn, "S8",
                        np.round(out_off / np.asarray(out_unit) + corr))
         log.add(name, "rescale", rows_px)
+        if name in self.Wu:      # static per matrix: what the weight pack exporter writes
+            self.consts[name] = dict(k=k4, gain=g, ops=list(ops), rescale=cb, rescale_gain=Gn,
+                                     rebias=float(np.round(np.mean(out_off / np.asarray(out_unit) + corr))))
         return Q(out, out_unit, "S8", out_off)
 
     def matvec(self, name, x, site_out=None):
         M = Q(self.Wu[name], self.Wunit[name], "E8")
-        return self.dot(name, M, x, self.unit(site_out or name), k4=4 if self.o["dot4"] else 1)
+        k = (2 if name in self.cb else 4) if self.o["dot4"] else 1
+        return self.dot(name, M, x, self.unit(site_out or name), k4=k)
 
     def scale_vec(self, name, x, vec, out_unit):
         """x * vec (constant per-element texture, positive, U8) -> S8 at out_unit:
@@ -545,40 +673,70 @@ class GPUModel:
         n = len(x.u)
         r = x.reg(hw)
         p = self.plan(name + ".sumsq")
-        npad = pow2(n)
+        npad = n if self.o["odd_tree"] else pow2(n)
         if self.calib_mode:
             Pp = np.concatenate([r * r / O, np.zeros(npad - n)])[None, :]
-            lev, cur, w_ = [], Pp, npad
-            while w_ > 1:
-                cur = cur[:, :w_ // 2] + cur[:, w_ // 2:w_]; w_ //= 2
+            lev, cur = [], Pp
+            while cur.shape[-1] > 1:
+                cur = fold(cur)
                 lev.append(cur)
             p.observe(Pp, lev)
             ms = float(np.sum(x.value(hw) ** 2) / n)
             self.luts[name + ".msmin"] = min(self.luts.get(name + ".msmin", 1e30), ms)
-            for _ in range(int(np.log2(npad)) + 2):
+            for _ in range(nlev(npad) + 2):
                 log.add(name, "rms", 1)
-            return Q(quant(xs.value(hw) / np.sqrt(ms + 1e-5), out_unit), out_unit)
+            return Q(quant(xs.value(hw) / np.sqrt(ms + self.cfg.eps), out_unit), out_unit)
         g, ops = p.get(npad)
         sq = np.zeros(npad, np.uint8)
         sq[:n] = pass_mul(hw, r, r, g, "U8")
         log.add(name, "square", (n + 3) // 4)
         s = tree(hw, sq[None, :], ops, "U8", log, name, 1)[0]
         unit_s = O * x.unit ** 2 / g * 2 ** ops.count("avg")   # sum of x^2 per step of s
+        # second, fine range: squares at the largest gain, all-exact sums.  Squares are >= 0,
+        # so the sum is either exact or saturated at 255 (any clipped partial saturates every
+        # later level); its palette maps 255 to 0, the coarse palette is made a lower bound,
+        # and a MAX blend of the two looked-up bytes keeps the fine one whenever it is valid
+        gB = GAINS[-1]
+        unit_sB = O * x.unit ** 2 / gB
+        dual = self.o["rms_dual"] and unit_sB < unit_s * 0.75
         key = name + ".lut"
         if key not in self.luts:
             # palette (host, once): entry i -> rb with out = y_xs * rb * Gn / 255 = y_out
             # rb = rsqrt(i*unit_s/n + eps) * xs.unit * 255 / (Gn * out_unit)
-            idx = np.arange(256)
-            rs = 1.0 / np.sqrt(idx * unit_s / n + 1e-5)
+            idx = np.arange(256, dtype=np.float64)
             msmin = self.luts.get(name + ".msmin", 0.0) * 0.5
-            imin = int(np.clip(np.floor(msmin * n / unit_s), 1, 255))
+            msmin = max(msmin, unit_s / n if not dual else unit_sB / n)
             for Gn in GAINS[1:]:
-                rb = rs * xs.unit * O / (Gn * out_unit)
-                if rb[imin:].max() <= 255.0:
+                if 1.0 / np.sqrt(msmin + self.cfg.eps) * xs.unit * O / (Gn * out_unit) <= 255.0:
                     break
-            self.luts[key] = (byte_near(np.clip(rb, 0, 255)), Gn)
+            k = xs.unit * O / (Gn * out_unit)
+            if dual:
+                # coarse: rsqrt to nearest, except where the fine sum is certainly valid: the
+                # coarse sum is high by at most e steps (half a step per average level plus
+                # half a square step per element), so where even i + e lies inside the fine
+                # range the coarse entry is 0 and the MAX blend takes the fine one.  In the
+                # narrow band above, both are near the true value and MAX keeps either
+                nav = ops.count("avg")
+                e = 0.5 * nav + 0.5 * n / 2 ** nav
+                lutA = byte_near(np.clip(k / np.sqrt(idx * unit_s / n + self.cfg.eps), 0, 255))
+                lutA[(idx + e) * unit_s < 0.98 * 255 * unit_sB] = 0
+                lutB = byte_near(np.clip(k / np.sqrt(np.maximum(idx, 0.5) * unit_sB / n + self.cfg.eps), 0, 255))
+                lutB[255] = 0
+                self.luts[key] = (lutA, Gn)
+                self.luts[key + "B"] = (lutB, Gn)
+            else:
+                rs = 1.0 / np.sqrt(idx * unit_s / n + self.cfg.eps)
+                self.luts[key] = (byte_near(np.clip(rs * k, 0, 255)), Gn)
         lut, Gn = self.luts[key]
         rbyte = palette(np.array([s]), lut)[0]
+        if dual:
+            sqB = np.zeros(npad, np.uint8)
+            sqB[:n] = pass_mul(hw, r, r, gB, "U8")
+            log.add(name, "square(fine)", (n + 3) // 4)
+            sB = tree(hw, sqB[None, :], ["sum"] * nlev(npad), "U8", log, name + ".fine", 1)[0]
+            log.add(name, "palette copy", 1)
+            rbyte = blend(np.array([rbyte]), palette(np.array([sB]), self.luts[key + "B"][0]), "MAX")[0]
+            log.add(name, "palette MAX blend", 1, tex=1, blend="MAX")
         out = pass_mul(hw, xs.reg(hw), np.full(n, hw.tex(rbyte)), Gn, "S8")
         log.add(name, "normalise(palette)", (n + 3) // 4)
         return Q(out, out_unit)
@@ -664,6 +822,25 @@ class GPUModel:
         m2 = self.mul(name + ".rope", a_sw, sq, out_unit)
         return self.add(name + ".rope", m1, m2, out_unit)
 
+    def swizzle(self, name, a):
+        """RoPE partner: out[2i] = -a[2i+1], out[2i+1] = a[2i].  Pairs sit in the R,G and B,A
+        channels of one pixel; one pass per output channel: DOT3(HALF_BIAS_NEGATE or
+        HALF_BIAS_NORMAL(a), UNSIGNED constant selecting the source channel) (exact: one
+        product of 255), alpha via the alpha portion's BLUE input, colour-masked; re-biased
+        +128 in stage 1.  The partner of a pair's unit is its neighbour's (the same head)."""
+        hw = self.hw
+        r = hw.hb_of(a.u)
+        sw = np.empty_like(r)
+        sw[0::2], sw[1::2] = -r[1::2], r[0::2]
+        out = final(hw, stage(hw, stage(hw, sw, hw.one), hw.one, hw.half, hw.one))
+        for _ in range(4):
+            self.log.add(name + ".swizzle", "channel route", (len(out) + 3) // 4)
+        un = np.asarray(a.unit)
+        if un.ndim:
+            un2 = np.empty_like(un); un2[0::2], un2[1::2] = un[1::2], un[0::2]
+            un = un2
+        return Q(out, un)
+
     def swiglu(self, name, h1, h3, out_unit):
         """silu(h1) through a palette (E8 codes, unit chosen so the product lands on
         out_unit with a power-of-two gain) times h3."""
@@ -689,7 +866,13 @@ class GPUModel:
         R = rec if rec is not None else {}
         f = self.fac
         hs, L, n = c.head_size, c.n_layers, c.dim
-        x = Q(self.emb_u[token], self.unit("emb"))      # texcoords set to the token's row
+        if self.emb_u is not None:
+            x = Q(self.emb_u[token], self.unit("emb"))  # texcoords set to the token's row
+        else:
+            ue = self.unit("emb")
+            x = Q(pass_mul(hw, hw.ex_of(self.emb_cb[token]), hw.tex(self.emb_rowbyte[token]),
+                           self.emb_gain, "S8"), ue)
+            self.log.add("emb", "palette*rowscale", (n + 3) // 4)
         R["emb"] = x.value(hw)
         for l in range(L):
             P = f"L{l}."
@@ -698,8 +881,12 @@ class GPUModel:
             qq = self.matvec(P + "q", h, P + "q_both")
             kk = self.matvec(P + "k", h, P + "k_both")
             v = self.matvec(P + "v", h)
-            q, qs = Q(qq.u[:n], qq.unit[:n]), Q(qq.u[n:], qq.unit[n:])
-            k, ks = Q(kk.u[:c.kv_dim], kk.unit[:c.kv_dim]), Q(kk.u[c.kv_dim:], kk.unit[c.kv_dim:])
+            if self.o["rope_swizzle"]:
+                q, qs = qq, self.swizzle(P + "q", qq)
+                k, ks = kk, self.swizzle(P + "k", kk)
+            else:
+                q, qs = Q(qq.u[:n], qq.unit[:n]), Q(qq.u[n:], qq.unit[n:])
+                k, ks = Q(kk.u[:c.kv_dim], kk.unit[:c.kv_dim]), Q(kk.u[c.kv_dim:], kk.unit[c.kv_dim:])
             R[P + "q"], R[P + "k"] = q.value(hw) * f[P + "q"], k.value(hw) * f[P + "k"]
             R[P + "v"] = v.value(hw) * f[P + "v"]
             q = self.rope(P + "q", q, qs, pos, self.unit(P + "q_rope_s"))
@@ -730,8 +917,28 @@ class GPUModel:
         R["logits"] = lg.value(hw)
         R["logit_bytes"] = lg.u
         nv = len(lg.u)
-        top = tree(hw, np.pad(lg.u, (0, pow2(nv) - nv))[None, :],
-                   ["max"] * int(np.log2(pow2(nv))), "U8", self.log, "argmax", 1)[0]
+        if nv <= 2048:          # one row: log2 MAX-blend levels over the bytes
+            top = tree(hw, np.pad(lg.u, (0, pow2(nv) - nv))[None, :],
+                       ["max"] * int(np.log2(pow2(nv))), "U8", self.log, "argmax", 1)[0]
+        else:
+            # a 2-D surface (32000 logits = 8000 RGBA pixels = 80 x 100): MAX blends halve the
+            # width, then the height, then fold A onto RGB and B, G onto R (channel-routed
+            # copies blended with MAX); the result is the same as a 1-D tree
+            px = (nv + 3) // 4
+            hgt = int(np.sqrt(px))
+            while px % hgt:
+                hgt -= 1
+            wid = px // hgt
+            d_ = wid
+            while d_ > 1:
+                d_ = (d_ + 1) // 2
+                self.log.add("argmax", "max", d_ * hgt, tex=1, blend="MAX")
+            while hgt > 1:
+                hgt = (hgt + 1) // 2
+                self.log.add("argmax", "max", hgt, tex=1, blend="MAX")
+            for _ in range(2):
+                self.log.add("argmax", "max(channel fold)", 1, tex=1, blend="MAX")
+            top = lg.u.max()
         self.log.add("argmax", "equal->index", (nv + 3) // 4)
         R["argmax"] = int(np.nonzero(lg.u == top)[0][0])
         return R["logits"]

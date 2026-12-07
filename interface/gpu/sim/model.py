@@ -15,6 +15,26 @@ import numpy as np
 
 MODEL_DIR = os.environ.get("LLM_MODEL_DIR", "/tmp/claude-1000/s/175030371435/scratchpad/dl")
 
+# --net name -> (checkpoint, tokenizer), all from huggingface.co/karpathy/tinyllamas (the 15M/42M
+# models use llama2.c's 32000-token tokenizer.bin, the 260K one its own 512-token tok512.bin)
+NETS = {"260K": ("stories260K.bin", "tok512.bin"),
+        "15M": ("stories15M.bin", "tokenizer.bin"),
+        "42M": ("stories42M.bin", "tokenizer.bin"),
+        "110M": ("stories110M.bin", "tokenizer.bin"),
+        # Hugging Face Llama/Mistral checkpoint directory (config.json, model.safetensors,
+        # tokenizer.json): Felladrin/Minueza-32M-Chat
+        "minueza": ("minueza", None)}
+
+
+def load_net(name="260K", seq_len=None):
+    """(cfg, weights, tokenizer) of a named model in MODEL_DIR."""
+    ck, tk = NETS[name]
+    if tk is None:
+        cfg, w = load_hf(os.path.join(MODEL_DIR, ck), seq_len or 512)
+        return cfg, w, HFTokenizer(os.path.join(MODEL_DIR, ck))
+    cfg, w = load_checkpoint(os.path.join(MODEL_DIR, ck))
+    return cfg, w, Tokenizer(os.path.join(MODEL_DIR, tk), cfg.vocab_size)
+
 
 class Config:
     def __init__(self, dim, hidden_dim, n_layers, n_heads, n_kv_heads, vocab_size, seq_len):
@@ -25,6 +45,7 @@ class Config:
         self.head_size = dim // n_heads
         self.kv_dim = dim * n_kv_heads // n_heads
         self.kv_mul = n_heads // n_kv_heads
+        self.eps, self.theta = 1e-5, 10000.0         # llama2.c's; load_hf sets the model's
 
     def __repr__(self):
         return (f"dim={self.dim} hidden={self.hidden_dim} layers={self.n_layers} heads={self.n_heads} "
@@ -61,6 +82,90 @@ def load_checkpoint(path=None):
     off += cfg.seq_len * hs // 2 * 2              # legacy freq_cis_real/imag
     w["wcls"] = w["emb"] if cfg.shared else take(cfg.vocab_size, d)
     return cfg, w
+
+
+def read_safetensors(path):
+    """name -> float32 array, without the safetensors package (8-byte header length, JSON
+    header, raw little-endian data)"""
+    import json
+    raw = open(path, "rb").read()
+    n = struct.unpack("<Q", raw[:8])[0]
+    hdr = json.loads(raw[8:8 + n])
+    base = 8 + n
+    dt = {"F32": np.float32, "F16": np.float16, "BF16": None}
+    out = {}
+    for k, v in hdr.items():
+        if k == "__metadata__":
+            continue
+        a, b = v["data_offsets"]
+        buf = raw[base + a:base + b]
+        if v["dtype"] == "BF16":
+            x = (np.frombuffer(buf, np.uint16).astype(np.uint32) << 16).view(np.float32)
+        else:
+            x = np.frombuffer(buf, dt[v["dtype"]]).astype(np.float32)
+        out[k] = x.reshape(v["shape"])
+    return out
+
+
+def load_hf(path, seq_len=512):
+    """A Hugging Face LlamaForCausalLM / MistralForCausalLM directory -> (Config, weights) in
+    this file's layout.  HF applies RoPE to the pairs (i, i + head/2) ("rotate_half"),
+    llama2.c to (2i, 2i + 1); the q and k rows are permuted per head into the llama2.c order
+    (the same permutation llama2.c's export.py undoes), which leaves q.k unchanged.  The
+    sliding window (Mistral) is ignored: it is wider than any context used here."""
+    import json
+    hc = json.load(open(os.path.join(path, "config.json")))
+    t = read_safetensors(os.path.join(path, "model.safetensors"))
+    d, L = hc["hidden_size"], hc["num_hidden_layers"]
+    nh, nkv = hc["num_attention_heads"], hc.get("num_key_value_heads", hc["num_attention_heads"])
+    tied = hc.get("tie_word_embeddings", False)
+    V = hc["vocab_size"]
+    cfg = Config(d, hc["intermediate_size"], L, nh, nkv, V if tied else -V, seq_len)
+    cfg.eps, cfg.theta = float(hc.get("rms_norm_eps", 1e-6)), float(hc.get("rope_theta", 10000.0))
+    hs = cfg.head_size
+
+    def perm(Wm, heads):          # per head: new row 2i = old i, 2i + 1 = old i + hs/2
+        Wm = Wm.reshape(heads, 2, hs // 2, -1).transpose(0, 2, 1, 3)
+        return Wm.reshape(heads * hs, -1)
+
+    P = "model.layers.{}."
+    st = lambda name: np.stack([t[P.format(l) + name] for l in range(L)])
+    w = {"emb": t["model.embed_tokens.weight"],
+         "rms_att": st("input_layernorm.weight"),
+         "wq": np.stack([perm(t[P.format(l) + "self_attn.q_proj.weight"], nh) for l in range(L)]),
+         "wk": np.stack([perm(t[P.format(l) + "self_attn.k_proj.weight"], nkv) for l in range(L)]),
+         "wv": st("self_attn.v_proj.weight"), "wo": st("self_attn.o_proj.weight"),
+         "rms_ffn": st("post_attention_layernorm.weight"),
+         "w1": st("mlp.gate_proj.weight"), "w3": st("mlp.up_proj.weight"),
+         "w2": st("mlp.down_proj.weight"), "rms_final": t["model.norm.weight"]}
+    w["wcls"] = w["emb"] if tied else t["lm_head.weight"]
+    return cfg, w
+
+
+class HFTokenizer:
+    """tokenizer.json through the `tokenizers` package (Minueza: the Llama 2 sentencepiece
+    vocabulary plus <|im_end|> = 32000, <|im_start|> = 32001; no BOS by default)."""
+
+    def __init__(self, path):
+        import json
+        from tokenizers import Tokenizer as T
+        self.t = T.from_file(os.path.join(path, "tokenizer.json"))
+        tc = json.load(open(os.path.join(path, "tokenizer_config.json")))
+        self.template = tc.get("chat_template")
+        self.add_bos = tc.get("add_bos_token", True)
+        self.eos = self.t.token_to_id(tc.get("eos_token", "</s>"))
+
+    def encode(self, text, bos=None):
+        ids = self.t.encode(text, add_special_tokens=False).ids
+        bos = self.add_bos if bos is None else bos
+        return ([1] if bos else []) + ids
+
+    def chat(self, question):
+        """the chat template (ChatML) with one user turn and the generation prompt"""
+        return self.encode(f"<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n")
+
+    def decode(self, toks):
+        return self.t.decode(list(toks), skip_special_tokens=False)
 
 
 class Tokenizer:
@@ -115,7 +220,7 @@ def rope_tables(cfg):
     """cos/sin per (pos, element) exactly as run.c (float32 powf/cosf)."""
     i = np.arange(0, cfg.dim, 2)
     hd = (i % cfg.head_size).astype(np.float32)
-    freq = (1.0 / np.power(np.float32(10000.0), hd / np.float32(cfg.head_size))).astype(np.float32)
+    freq = (1.0 / np.power(np.float32(cfg.theta), hd / np.float32(cfg.head_size))).astype(np.float32)
     pos = np.arange(cfg.seq_len, dtype=np.float32)[:, None]
     val = (pos * freq[None, :]).astype(np.float32)
     return np.cos(val).astype(np.float32), np.sin(val).astype(np.float32)   # [seq, dim/2]
@@ -134,9 +239,8 @@ class FloatModel:
         self.kc = np.zeros((c.n_layers, c.seq_len, c.kv_dim), np.float32)
         self.vc = np.zeros((c.n_layers, c.seq_len, c.kv_dim), np.float32)
 
-    @staticmethod
-    def rmsnorm(x, g):
-        ss = np.float32(np.dot(x, x) / np.float32(len(x)) + np.float32(1e-5))
+    def rmsnorm(self, x, g):
+        ss = np.float32(np.dot(x, x) / np.float32(len(x)) + np.float32(self.cfg.eps))
         return (g * (x * np.float32(1.0 / np.sqrt(ss)))).astype(np.float32)
 
     def rope(self, v, pos, n):

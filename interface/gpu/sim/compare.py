@@ -19,7 +19,7 @@ import time
 import numpy as np
 
 import gpusim as G
-from model import load_checkpoint, Tokenizer, FloatModel
+from model import load_net, FloatModel
 from gpu_model import GPUModel
 
 CAL_PROMPTS = ["Once upon a time", "Lily and Ben were", "The little dog", "One day, a girl named"]
@@ -84,6 +84,7 @@ def rel(a, b):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--net", default="260K", help="260K, 15M, 42M (model.NETS)")
     ap.add_argument("--model", default="measured", choices=["measured", "plain256"])
     ap.add_argument("--prod-round", default="nearest", choices=["nearest", "floor", "trunc"])
     ap.add_argument("--half-round", default="nearest", choices=["nearest", "floor", "trunc"])
@@ -100,10 +101,11 @@ def main():
     ap.add_argument("--gen", type=int, default=150)
     ap.add_argument("--passes", action="store_true", help="print the pass list of one token")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--opt", action="append", default=[], help="GPUModel option k=v (python literal)")
     a = ap.parse_args()
 
-    cfg, w = load_checkpoint()
-    tok = Tokenizer(vocab_size=cfg.vocab_size)
+    cfg, w, tok = load_net(a.net)
+    print(f"{a.net}: {cfg}")
     fm = FloatModel(cfg, w)
     rng = np.random.default_rng(1)
     t0 = time.time()
@@ -114,14 +116,10 @@ def main():
     hw = G.HW(model=a.model, prod_round=a.prod_round, prescale=a.prescale, half_round=a.half_round)
     gm = GPUModel(cfg, w, amax, hw, dict(per_row=not a.per_tensor, margin=a.margin, dot4=not a.no_dot4,
                                          alpha=a.alpha, win=a.win, clip=a.clip,
-                                         exact_scores=a.exact_scores))
-    gm.calib_mode = True
-    for s in cal:
-        gm.reset()
-        for pos in range(len(s) - 1):
-            gm.forward(s[pos], pos, {})
-    gm.calib_mode = False
-    gm.finish_calibration()
+                                         exact_scores=a.exact_scores,
+                                         **{kv.split("=", 1)[0]: __import__("ast").literal_eval(kv.split("=", 1)[1])
+                                            for kv in a.opt}))
+    gm.calibrate(cal)
     print(f"{hw}  {gm.o}   (calibrated in {time.time()-t0:.0f} s)")
 
     # ---- teacher-forced evaluation
@@ -170,12 +168,12 @@ def main():
     if a.passes:
         gm.reset()
         s = cal[0]
-        for pos in range(64):
+        for pos in range(min(64, len(s) - 1)):
             gm.log.clear()
             gm.forward(s[pos], pos, {})
         n, px = gm.log.totals()
         att = sum(1 for p in gm.log.passes if any(t in p[0] for t in ("scores", "softmax", "pv")))
-        print(f"\npass list for one token at position 63: {n} passes, {px} pixels "
+        print(f"\npass list for one token at position {pos}: {n} passes, {px} pixels "
               f"({att} of the passes are per-head attention: {n - att + att // cfg.n_heads} "
               f"if the {cfg.n_heads} heads share each draw)")
         by = {}

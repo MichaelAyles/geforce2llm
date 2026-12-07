@@ -15,10 +15,21 @@ the float reference beside it.
 | `sim/gpu_model.py` | the forward pass made only of gpusim operations, with a log of every pass and its pixel count. It records the same named intermediates as the float model, so the two can be compared layer by layer, and later against the card |
 | `sim/compare.py` | calibrate, then teacher-forced agreement, per-site errors, greedy text from both, pass list. `--prescale`, `--model plain256` etc. switch the unmeasured hardware assumptions |
 | `sim/optest.py` | each op in isolation (rmsnorm, every matvec, attention) against its float counterpart |
-| `sim/fakequant.py` | the storage floor: 8-bit storage with exact arithmetic |
+| `sim/fakequant.py` | the storage floor: 8-bit storage with exact arithmetic (`--wide` 16-bit groups, `--w4` 4-bit codebook groups) |
+| `sim/codebook.py` | 4-bit weights: per-matrix 16-level k-means codebook, INDEX8 nibble-pair palette |
+| `minueza/chat_eval.py` | Minueza-32M-Chat in its chat template: calibration, teacher-forced agreement, greedy answers float vs GPU, pass list |
+| `minueza/export_pack.py` | the weight pack: the exact bytes of every static texture, the VRAM map, the pass constants (`manifest.json`), the scanout palette |
 
 Model files stay out of git (`sim/.gitignore`). Set `LLM_MODEL_DIR` to a directory containing
-`stories260K.bin` and `tok512.bin`, both from the llama2.c releases on Hugging Face (karpathy/tinyllamas).
+the models `model.NETS` names (`--net 260K / 15M / 42M / minueza`):
+- `stories260K.bin` + `tok512.bin`, `stories15M.bin`, `stories42M.bin` + `tokenizer.bin`
+  (llama2.c, Hugging Face karpathy/tinyllamas)
+- `minueza/` = the Hugging Face repo Felladrin/Minueza-32M-Chat (`config.json`,
+  `model.safetensors`, `tokenizer.json`, `tokenizer_config.json`). `model.load_hf` reads any
+  Llama/Mistral safetensors checkpoint without torch (q/k rows permuted from HF's rotate-half
+  RoPE to llama2.c's interleaved pairs; eps and theta from config.json). Its tokenizer needs the
+  `tokenizers` package. The float reference matches transformers 5.27 to 1.4e-6 relative on the
+  logits, with the same argmax at every position of two chat answers.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -37,37 +48,67 @@ Model files stay out of git (`sim/.gitignore`). Set `LLM_MODEL_DIR` to a directo
 | The final combiner takes unsigned inputs only (clamped to [0,1]) | spec | NV_register_combiners |
 | Hardware T&L: float 4×4 transforms, lighting | spec | section 2e: evaluated, not used for arithmetic |
 | VRAM: 32 MB on this card; nv11.py keeps the low 8 MB for VGA/VBE and the top 1 MB for RAMIN | measured, PFB_CSTATUS | `NV11_3D_BRINGUP.md` |
-| Fill rate: GeForce2 MX 175 MHz × 2 pipelines × 2 texture units = 350 Mpix/s single-textured, about 350 Mpix/s dual-textured, memory-bound below that at 32 bpp | spec sheet, not measured | |
+| Blending ADD / MAX / MIN / REVSUB exact and saturating as modelled; INDEX8 lookups exact; a rendered A8R8G8B8 surface read as INDEX8 gives bytes B, G, R, A per pixel; two units with different palettes at once; 2048-wide RECT addressing exact; ALPHA_FUNC EQUAL exact; a B8 target stores the blue byte | **measured** | `measure_more.py` |
+| Render to texture needs **no flush**: 200 dependent passes, each reading the previous one, exact | **measured** | `measure_more.py` chain |
+| Per pass: about **93 µs** including Python host submission (less with the command stream resident in VRAM) | **measured** | `measure_more.py` chain |
+| Fill rate: **about 63 Mpixel/s** for a 1024×1024 two-texture combiner draw with ADD blend at 32 bpp (spec sheet: 350 Mpix/s; this is memory-bound) | **measured** | `measure_more.py` fill |
 | Link: burst writes 2M dwords/s, single reads about 4 µs | measured | `NV11_3D_BRINGUP.md` |
 
 ---------------------------------------------------------------------------------------------------
 
 ## 1. (a) Model choice
 
-| model | params | matvec MACs per token | int8 weights | KV cache, int8, full context | attention MACs at position p |
+**Recommendation: Felladrin/Minueza-32M-Chat, plan A** (layers and lm_head 8-bit, embedding 4-bit
+in VRAM). It fits the 32 MB card with the scanout window and the KV cache. It is the only
+candidate whose activations are 8-bit friendly. The simulator puts it at 62% top-1 / 92% top-5
+against float32, at about 4 tok/s streamed and 8 tok/s with a resident command stream. If the
+host can upload the 312-byte embedding row per token, plan D (all 8-bit) is slightly better
+(66% / 92%) and frees 5 MB.
+
+Sizes (bytes = parameters at 8 bits; KV cache at ctx 256 unless stated). 30 MB is free once the
+VGA area is reduced to the scanout window: 32 MB minus 1 MB RAMIN, pushbuffer, tables and palettes.
+
+| model | params | 8-bit weights | 4-bit codebook | KV cache | fits as |
 |---|---|---|---|---|---|
-| **stories260K** (dim 64, 5 layers, 8 heads, 4 kv heads, hidden 172, vocab 512, ctx 512) | 0.26 M | 0.26 M | 0.26 MB | 0.16 MB | 640·p |
-| stories15M (dim 288, 6 layers, 6 heads, hidden 768, vocab 32000, ctx 256) | 15.2 M | 15.2 M (5.97 M layers + 9.22 M classifier) | 15.2 MB | 0.88 MB | 3456·p |
-| stories42M (dim 512, 8 layers, hidden 1376, vocab 32000, ctx 1024) | 41.7 M | 41.7 M | 41.7 MB | 8.4 MB | 8192·p |
-| stories110M | 109.5 M | | 110 MB | 18.9 MB | |
+| stories260K (dim 64, 5 layers, vocab 512) | 0.26 M | 0.26 MB | | 0.16 MB (ctx 512) | 8-bit, ~1 MB in all |
+| stories15M (dim 288, 6 layers, 6 heads, hidden 768, vocab 32000, tied) | 15.2 M | 15.2 MB | 7.6 MB | 0.88 MB | 8-bit |
+| stories42M (dim 512, 8 layers, hidden 1376, vocab 32000, tied) | 41.7 M | 41.7 MB | 20.9 MB | 2.1 MB (8.4 at ctx 1024) | 4-bit only. Layers 4-bit + embedding 8-bit = 29.1 MB + cache: no room |
+| **Minueza-32M-Chat** (dim 312, 10 layers, 12 heads / 4 kv heads (head 26), hidden 1092, vocab 32002, untied) | 32.8 M | 32.8 MB | 16.4 MB | 0.53 MB | plan A 27.8 MB; B 22.8 MB; C 16.4 MB; D 22.8 MB + 10 MB on the host |
 
-About 23 MB of VRAM is free: 32 MB minus the 8 MB VGA/scanout area minus 1 MB RAMIN. Scratch
-surfaces need under 1 MB.
+The 4-bit format is a per-matrix codebook of 16 k-means levels with per-row scales, stored as
+INDEX8 nibble pairs (`sim/codebook.py`, section 2). A 256-entry codebook with 8-bit indices
+would be as large as int8, so it saves nothing.
 
-- **stories260K is the bring-up model.**
-  - All weights, tables and the cache fit in 1 MB.
-  - One token is about 1800 passes and 131 K pixels (section 5).
-  - The simulator runs the whole thing bit-accurately in seconds per token.
-- **stories15M is the "real" target.**
-  - 15.2 MB of int8 weights plus 0.9 MB of cache fits in the 23 MB.
-  - The 32000-row classifier exceeds the 2048-texel texture limit, so it is split into tiles of
-    2048 rows (16 draws).
-  - About 7.6 M pixels per token gives roughly 13–25 tok/s if fill-bound.
-  - It has not been simulated yet. `model.py` reads any llama2.c checkpoint; the calibration in
-    `compare.py` would need its 32000-token tokenizer and more time.
-- stories42M does not fit as int8. Weights at 4 bits, read through an INDEX8 palette as a
-  per-matrix codebook (16 or 256 centroids), would fit in about 21 MB. That is one palette
-  lookup per weight and no extra passes. It is possible, but only after 15M works.
+**Measured in the simulator** (bit-exact combiner model; teacher-forced agreement against
+float32; greedy = for how many tokens the free-running greedy text equals float's):
+
+| model / storage | storage floor (8-bit act) | top-1 | GPU pick in float top-5 | greedy identical | passes per token (heads batched) | pixels per token | tok/s streamed / resident (section 6) |
+|---|---|---|---|---|---|---|---|
+| stories260K, 8-bit | 91.5% | **74.7%** | 94.6% | 26 tokens | 1853 (698) | 0.11 M | 15 / ~190 |
+| stories15M, 8-bit | 68.2% | 24.2% | 48.7% | 7 tokens | 2099 (1019) | 4.93 M | 5.8 / 12 |
+| stories42M, everything 4-bit (20.9 MB) | 29.1% | 12.9% | 25.9% | 9 tokens | ≈2300 (≈1100), estimated | ≈26 M, estimated | 1.9 / 2.4 |
+| **Minueza A**: layers + lm_head 8-bit, emb 4-bit | 89.2% | **61.9%** | 92.5% | 7, 5, 0, 0, 0, 4 | 5521 (1671) | 7.46 M | 3.7 / 7.9 |
+| Minueza B: layers 8-bit, emb + lm_head 4-bit | 84.2% | 62.5% | 93.1% | 7, 5, 0, 0, 1, 4 | 5522 (1672) | 10.58 M | 3.1 / 5.7 |
+| Minueza C: everything 4-bit (16.4 MB) | 75.4% | 53.8% | 87.5% | 9, 3, 0, 0, 0, 0 | 5592 (1742) | 14.58 M | 2.5 / 4.2 |
+| Minueza D: all 8-bit, embedding row uploaded by the host | 92.5% | **66.2%** | 91.9% | 4, 1, 0, 0, 7, 4 | 5520 (1670) | 7.46 M | 3.7 / 7.9 |
+| Minueza E: layers + embedding 8-bit, lm_head 4-bit (27.8 MB) | 84.6% | 65.0% | 89.4% | 4, 1, 0, 0, 7, 4 | ≈5522 (1672) | ≈10.6 M | 3.1 / 5.7 |
+
+Minueza numbers: 160 answer tokens to 4 questions (standard error about 4 points). Greedy counts
+are for the six questions of section 4c. TinyStories numbers: 236–316 story tokens.
+
+- **Why not stories15M / 42M.**
+  - Their 8-bit storage floor is already low: 68% and 31%. The activations have outlier
+    channels, so a static 8-bit unit wastes most of its range.
+  - In the combiners this compounds into saturated partial sums.
+  - Both need 16-bit activations (floor 97% / 98.5%, section 3e). That is roughly 2–3× the passes
+    and is not built yet.
+  - 42M additionally only fits at 4 bits, and its floor at 4 bits with 16-bit activations is 84%.
+- **Why Minueza.**
+  - Its activations are well behaved (8-bit floor 92.5%).
+  - It answers questions, which is the demo the user wants.
+  - It fits, and its pixel count gives single-digit tok/s at the measured fill rate.
+  - Its float32 answers are those of a 32M-parameter model (section 4c): fluent and
+    sometimes right ("Paris"), often confused.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -141,7 +182,7 @@ which gives products 4× finer.
 |---|---|---|
 | embedding | 0 | the Teensy sets the texcoord v of the next pass to the token's row of the S8 embedding texture |
 | RMSNorm | x·s (smoothing copy), x², log2(64) reductions, normalise | sum of squares via the same tree. The sum byte is then read as an **INDEX8 texture through an rsqrt palette** (built once by the host for this site's unit), which yields the per-vector scale byte. The normalise pass is xs · that byte. Norm gains are folded into the next matrix's columns |
-| q, k with RoPE | 2 mul + 1 add | `[q; q_sw] = [Wq; Wq_sw] x`, where q_sw's rows are Wq's rows swapped and negated (exact, inside the stacked matvec). Then q·cos + q_sw·sin with cos/sin as E8 tables (texcoord row = position) |
+| q, k with RoPE | 4 route + 2 mul + 1 add | q_sw (q_sw[2i] = −q[2i+1], q_sw[2i+1] = q[2i]) by channel routing: the pair sits in R,G (or B,A) of one pixel, and each output channel is DOT3(HALF_BIAS_NEGATE or NORMAL(q), an UNSIGNED constant selecting the source channel) written colour-masked (`rope_swizzle`; earlier: a stacked `[Wq; Wq_sw]` matvec, which stored q's weights twice). Then q·cos + q_sw·sin with cos/sin as E8 tables (texcoord row = position) |
 | 1/√head | 0 | folded into Wq |
 | KV cache write | 2 | render q's/k's 32 values into row `pos` of the cache surfaces (plus the key-correction byte) |
 | softmax max | log2(T) MAX-blend passes | per head |
@@ -151,8 +192,9 @@ which gives products 4× finer.
 | p | 1 add + palette | p = exp(−(d + lse)) through the exp palette, U8 |
 | residual add | 1 | `(ya·ca + yb·cb)·gain/255`, ca and cb constant colours: rescales both inputs into the residual unit |
 | SwiGLU | 1 | h1 read as INDEX8 through a SiLU palette (E8 output), times h3 |
-| classifier | matvec | wcls is shared with the embedding |
-| argmax | log2(512) MAX blends + 1 | then one pass writes the token index (two bytes) where `logit == max` (ALPHA_FUNC EQUAL); the Teensy reads that one dword |
+| classifier | matvec | wcls is shared with the embedding (260K / 15M / 42M); Minueza has a separate lm_head. 32000 rows exceed the 2048-line texture limit: tiles |
+| argmax | log2 MAX blends + 1 | 512 logits: one row. 32000 logits: a 2-D surface (8000 RGBA texels = 80 × 100), MAX blends halve the width, then the height, then 2 channel-fold passes: 16 small passes. Then one pass writes the token index (two bytes) where `logit == max` (ALPHA_FUNC EQUAL, measured exact); the Teensy reads that one dword |
+| embedding, 4-bit (Minueza plan A) | 1 | INDEX8 nibble pairs, the same texture on both units at texcoords ×2 + 0 / + 1, unit 0's palette → (R, G), unit 1's → (B, A); AB + CD with two constant colours (r, r, 0, 0) and (0, 0, r, r), r = the token's row-scale byte (set by the Teensy) |
 
 ### What stays on the Teensy, and why
 
@@ -297,7 +339,7 @@ Reading:
 - Scores are no longer the main limit: making q·K exact gains 2.5 points.
 - The free-running text stays fluent and on-topic (section 4); it just diverges earlier from float.
 
-### 3d. Next precision steps (not implemented; in order of expected gain)
+### 3d. Next precision steps, as first proposed (see 3e for what came of them)
 
 1. **EXPAND reads of activations in every matvec.** This makes products 4× finer. It needs the
    per-row correction already used for scores; for weights that correction is a constant per row,
@@ -310,6 +352,50 @@ Reading:
    so every partial product is an exact register. The extra passes are the price of
    rounding-free MACs.
 4. Per-channel activation units (more constant bytes, no extra passes).
+
+### 3e. What the bigger models showed (all in the simulator, December 2026)
+
+**Storage floor first** (`fakequant.py`: float arithmetic, every stored tensor rounded; teacher-
+forced top-1 against float32). This is the ceiling for any combiner scheme with that storage:
+
+| model | 8-bit act, 8-bit weights | 4-bit codebook weights | 16-bit residual only | 16-bit act, 8-bit weights | 16-bit act, 4-bit weights |
+|---|---|---|---|---|---|
+| stories260K | 91.5% | | | 99.2% | |
+| stories15M | 68.2% | 52.1% (all) | 75.8% | 97.0% | 72.5% |
+| stories42M | **31.1%** | 29.1% (all) | 67.9% | 98.5% | 83.7% |
+| **Minueza-32M-Chat** | **92.5%** | 89.2% (emb), 84.2% (emb + lm_head), 75.4% (all) | | | |
+
+The TinyStories models get *worse* with size at 8-bit activations: their activations have
+outlier channels (`|w x|` top/median 20–200 in 15M) that a static per-tensor unit can't cover.
+Minueza has none (top/median 1.7–7), which is why it is the model to run.
+
+**Fixes found by tracing one matvec stage by stage** (Minueza L0.q on exactly quantised
+input: exact W8A8 1.3%, simulated 31%):
+
+| fix | what was wrong | effect |
+|---|---|---|
+| **measured tree offset** (`bias_cal`, `GPUModel.calibrate`) | the rescale removed the *predicted* rounding offset of the reduction tree (+0.25 per average level, doubled by each later sum level: 3.5 steps); the real one was 2.33 (it depends on how often sums are odd). Every output was shifted by ~2 output steps | L0.q 31% → 14%, L1.q 7% → 3%, L0.v 18% → 10% |
+| **snapped row units** (`snap_rows`) | the per-row rescale byte was rounded: typical bytes 18–30, a 2–3% scale error per row | free; the row unit is chosen so the byte is an exact integer |
+| odd-width trees (`odd_tree`) | widths 72 / 78 / 192 / 273 were padded to powers of two (up to 1.8× more product pixels) | fewer pixels, same result (260K 74.7%) |
+| RoPE partner by channel routing (`rope_swizzle`) | [Wq; Wq_sw] stored q's weights twice | 4 tiny DOT3 passes instead: −1.3 MB for Minueza, −10% matvec pixels |
+| tried, not adopted: two-range RMSNorm (`rms_dual`) | a second high-gain sum-of-squares tree and palette, MAX-blended | no gain on 260K; worse on 15M, whose problem is the 8-bit residual unit, not the sum's resolution |
+| tried: tree `headroom`, `clip` 1e-3, smoothing α 0.5 | | headroom: worse (forces all-average trees); clip 1e-3 + α 0.5: slightly better on Minueza, used there |
+
+**The design's proposed next steps, re-examined:**
+
+1. *EXPAND reads of activations*: **no gain for matvecs.** The dot4 pixel's gain is limited by
+   saturation, not by product resolution: at gain 1 the calibration's largest pixel sums are
+   130–230 (> 127), which is why most matrices already run half-range. Doubling the activation
+   register (2y + 1) doubles every pixel sum, so the gain must halve again and the output step
+   is unchanged. (It helps q·K only because both operands are small there.) Not implemented.
+2. *16-bit activations*: the floors above say this is the one that matters for 15M/42M (68 →
+   97%, 31 → 98.5%). It needs every stored tensor as hi/lo bytes *and* the tree partial sums
+   wide, with carries through palettes: about 2× product passes and 3–4× tree and elementwise
+   passes. Not implemented in the simulator yet; it is the work item if a TinyStories model is
+   wanted. Minueza doesn't need it.
+3. *Nibble-split exact products*: the trace shows product rounding is not the limit (pixel
+   error 0.4 steps rms; the exact tree on rounded pixels adds 0.23); the tree offset and the
+   rescale were. Not implemented.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -344,7 +430,84 @@ python3 compare.py --prescale ...                               # the unmeasured
 python3 compare.py --passes                                     # pass list for one token
 python3 optest.py --layer 0 --pos 20                            # per-op errors
 python3 fakequant.py [--keep act] [--bits 16]                   # storage floor
+python3 compare.py --net 15M --cal-len 120 --eval 60 --alpha 0.5 --clip 1e-3 --passes   # ~40 min
+python3 fakequant.py --net 42M --wide=resid,act --w4=layers,cls,emb                   # floors
+# Minueza (needs the `tokenizers` package; about 1 s per simulated token):
+python3 ../minueza/chat_eval.py --w4=emb --cal-len 60 --eval 40 --answer 48 --alpha 0.5 --opt clip=1e-3
+python3 ../minueza/chat_eval.py --floor --w4=emb                                      # its storage floor
+python3 ../minueza/export_pack.py --out DIR --w4 emb --check                          # the weight pack
 ```
+
+### 4b. stories15M
+
+Simulated with the 15M checkpoint and its 32000-token tokenizer (`compare.py --net 15M
+--cal-len 120 --eval 60 --alpha 0.5 --clip 1e-3`; 236 teacher-forced tokens): **24.2% top-1,
+48.7% in float top-5**, greedy identical for 7 tokens:
+
+```
+float32:  Once upon a time, there was a little girl named Lily. She loved to play outside in the
+          sunshine. One day, she saw a big, red ball in the sky. It was the sun! She thought it
+          was so pretty. Lily wanted to play with the ball, but it was too high up in the sky. ...
+NV11 sim: Once upon a time, there were two little ones, an ordinary little girl,.
+          ' really daddy must have a mine mine mine. I' have a lonel and a looks like you,"
+          bees. ordinary, an shy one.But I'll look here and find!" ...
+```
+
+The per-site errors pass 100% by layer 2: the residual stream's outlier channels set its
+8-bit unit, and the partial sums saturate on text unlike the calibration set. The storage floor
+itself is only 68% (section 3e), so 15M needs 16-bit activations before it is worth
+simulating further.
+
+### 4b'. stories42M, everything 4-bit
+
+`compare.py --net 42M --cal-len 60 --eval 30 --gen 60 --alpha 0.5 --clip 1e-3 --opt
+"w4=('layers','cls','emb')"`. This is a shorter run than the others (116 teacher-forced
+tokens, calibration on 6 × 60) because one simulated 42M token takes several seconds.
+
+Result: **12.9% top-1, 25.9% in float top-5**, greedy identical for 9 tokens ("Once upon a time,
+there was a" … then "a wise owl.cely. When and down itself with the leaves …"). The embedding
+alone is at 16% error (4-bit), and the residual stream passes 100% by the last layer. As with
+15M, the storage floor (29% at 4 bits) rules it out until activations are 16-bit.
+
+### 4c. Minueza-32M-Chat (the model for the card)
+
+`minueza/chat_eval.py` (calibration on 12 chat answers, 160 teacher-forced answer tokens to 4
+other questions, then greedy answers to six questions, stopping at `<|im_end|>`). Plan A,
+α 0.5, clip 1e-3: **61.9% top-1, 92.5% top-5**. Its float32 answers are those of a 32M model:
+
+| question | float32 | NV11 sim (plan A) |
+|---|---|---|
+| What is the capital of France? | The capital of France is Paris, which is the capital of France. The capital of France is Paris, which is also the capital of France. | The capital of France is Paris, France, with its capital, and the French Republic. |
+| What colour is the sky? | The sky is the sky's color, and the sky is the sky's color. … | The sky is the sky of the sky, which is the sky's sky and the sky is the sky's highest. It is the only way to see the sky from the day to day. |
+| How many legs does a dog have? | A dog has a 10-ounce length of 12 feet and a 10-ounce length of 12 feet. … | The dog has a 10-foot-wide tail (2.5 m) on the back of the dog's back, … |
+| What is 2 + 2? | The main difference between the two is that 2 + 2 is the difference between the two. … | To find the number of people who have had a significant impact on the world of life, we need to consider the following steps: … |
+| Who wrote Romeo and Juliet? | The play "The Last of the Rings" was written by Juliet and Juliet, who wrote Romeo and Juliet. … | Austin and Julietz, Juliet and Juliet, were a group of Italian and Italian princesses … |
+| What is a GPU? | A GPU is a type of machine learning algorithm that uses a combination of two main types of machine learning algorithms … | A GPU is a subset of GPU architecture that is used to performers and performers in a single or larger GPU environment. … |
+
+The answers are identical for 7, 5, 0, 0, 0 and 4 tokens. On the two questions the float
+model answers correctly, the simulated GPU gets "Paris" and "A GPU is a" right too.
+
+The other storage plans (section 1 table):
+- **Plan D** (all 8-bit, embedding row from the host): 66.2% / 91.9%. The embedding error drops
+  from 9.9% (4-bit) to 1.1%.
+- **Plan E** (8-bit embedding in VRAM, 4-bit lm_head): 65.0% / 89.4%.
+- **Plan B** (4-bit embedding and lm_head): 62.5% / 93.1%.
+- **Plan C** (all 4-bit): 53.8% / 87.5%.
+
+A, B, D and E are within about one standard error of each other. C is clearly worse.
+
+Plan D's answers, for comparison:
+- Paris: "The capital of France, the French Republic, is the capital of the United States. …
+  The mainland of France is Paris, France".
+- Romeo and Juliet: identical to float for 7 tokens.
+- GPU: "A GPU is a subset of a distributed system that can be used to perform a specific task …".
+
+Where the remaining gap to the storage floor (62–66% against 89–92%) comes from:
+- Layer 0 attention: q_rope 22%, att_out 30%.
+- Then a steady 2–4 points of residual error per layer, reaching 45% at x_out of layer 9 and
+  22–25% on the logits.
+- The levers are the attention path (scores and p·V rounding), 16-bit residuals (cheaper than
+  all 16-bit activations: the residual add and the norm input only), and the planner's clip.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -364,22 +527,58 @@ stories260K, everything 32 bpp A8R8G8B8 RECT (linear) unless stated:
 | index textures (INDEX8 views of rendered bytes) | small | 1 texel high, so swizzled = linear |
 | pushbuffer segments (resident command stream) | ~100–200 KB | |
 
-Total: about 1 MB. For stories15M the weights grow to 15 MB, and everything else stays under 2 MB.
+Total: about 1 MB.
 
-**Visualisation.** The working surfaces can live *inside the scanned-out framebuffer* (the low
-8 MB the VGA/VBE mode displays). The screen then shows the computation as it happens, with no
-copy. Suggested 800×600 layout, one strip per layer:
+### 5b. Minueza-32M-Chat: the 32 MB map, with the raw scanout window
 
-- the residual stream: a 16-texel RGBA strip per layer, recoloured with a diverging palette
-  through a cheap extra palette pass
-- the product images of each matvec flickering through their reduction trees (each tree visibly
-  halves in width)
-- per head, the attention probabilities as a growing triangle: row `pos` = p over the keys
-- the KV cache filling up row by row
-- the 512 logits as a bar strip, with the argmax lit
+Written by `minueza/export_pack.py` (plan A: layers and lm_head 8-bit E8, embedding 4-bit
+INDEX8; ctx 256), which also writes the exact bytes (`vram_static.bin`, everything from 0x4B000
+to the pushbuffer) and `manifest.json` (every region, every texture's blocks, and every pass
+constant: gain, reduction schedule, rescale gain, re-bias, units). `--check` reads every 8-bit
+matrix back out of the image bit-exactly.
 
-Because data is stored as bytes, it is already an image; no conversion pass is needed except for
-colour mapping.
+**No visualisation passes.** The CRTC scans out VRAM directly: 640×480, 8 bpp palettised, start
+address 0, pitch 640 bytes. Everything the GPU works on is laid out at **one pitch, 640 bytes
+(160 A8R8G8B8 texels)**, so each tensor shows up as a rectangle of its real shape, and a 32-bit
+texel appears as 4 one-byte pixels. The live working set is the first 480 lines, which is the
+screen at start address 0. The KV cache comes next and the weights after it, so panning the
+start address down shows them in that order.
+
+| VRAM offset | size | lines at pitch 640 | contents |
+|---|---|---|---|
+| **0x0000000** | 30 KB | 0–47 | **window: activation vectors**, one per line (x, xs, h, q, q_sw, k, k_sw, v, att_out, wo, h1, h3, swiglu, w2 …; 312 B each, the 1092-B FFN vectors take 2 lines) |
+| 0x0007800 | 171 KB | 48–320 | **window: scratch A \| B**, side by side (A at x 0, B at x 320), each 312 B × 273 lines: the largest layer product image (h1/h3: 1092 rows = 273 RGBA pixel rows × 78 texels). w2's 78 × 273-texel image is two 137-texel halves stacked. lm_head runs in tiles of 1092 rows through the same surfaces. Every reduction visibly halves the width |
+| 0x0032280 | 12.5 KB | 321–340 | **window: attention**: scores, d, e, p, 12 heads × 256 bytes each, 2 heads per line |
+| 0x0035480 | 32 KB | 341–391 | **window: logits**, 32002 bytes = 160 × 51 texels |
+| 0x003D400 | 55 KB | 392–479 | window: spare (argmax tree, norm sums, softmax trees) |
+| 0x004B000 | 650 KB | 480–1503 | **KV cache**: each layer's K and V is a 104-byte × 256-position strip (row = position), 6 strips side by side, 4 bands of 256 lines (K0 V0 K1 V1 …), then the per-key correction bytes. Pan to line 480 to watch it fill row by row |
+| 0x00ED800 | 13.0 MB | | **layers 0–9**: q 312×312 (156 lines: 2 row blocks of 312 B per line), k, v 104×312 (52 lines), wo 312×312, w1, w3 1092×312 (546 lines), w2 312×1092 as two 546-B column segments (312 lines each). E8, 4 weights per texel |
+| 0x0DF0C00 | 9.8 MB | | **lm_head** 32002×312 E8: 8 tiles of ≤ 2048 lines (RECT limit), 2 rows per line |
+| 0x17B4F00 | 5.0 MB | | **embedding** 32002×312 at 4 bits: INDEX8 nibble pairs, swizzled 2048×2048 + 2048×512, 13 rows of 156 B per texture line |
+| 0x1CB4F00 | 33 KB | | embedding palettes (unit 0 → R, G; unit 1 → B, A) and the 32002 per-token row-scale bytes |
+| 0x1CBD500 | 77 KB | | per-row rescale bytes of the 71 matrices (4 rows per texel, read transposed by texcoords) |
+| 0x1CD0700 | 156 KB | | cos / sin tables, E8, 256 positions × 312 |
+| 0x1CF7700 | 1.1 MB | | **palettes**, 1 KB each (1113): rsqrt per norm (21), SiLU per layer (10), exp and log-sum-exp per head window and tree depth (the lse ones dominate and could be shared) |
+| 0x1E0E000 | 256 KB | | DMA pushbuffer |
+| 0x1E4E000 | 4 KB | | notifier |
+| 0x1E4F000 | 0.69 MB | | free |
+| 0x1F00000 | 1 MB | | RAMIN (PRAMIN window; nv11.py keeps 1 MB clear, nouveau needs 512 KB) |
+
+- **Changes from nv11.py's layout:**
+  - The 8 MB VGA area at the bottom becomes the scanout window itself.
+  - PUSH_VRAM, RT_VRAM, TEX_VRAM, PALETTE_VRAM and SCRATCH_VRAM move up to just under RAMIN.
+  - Nothing else needs a fixed address.
+- **Total:** 30.3 MB used of 31 MB (32 MB minus RAMIN), 0.69 MB free.
+- **The 8-bit embedding (10 MB) does not fit** next to an 8-bit lm_head. To keep it 8-bit (plan D in section 1), the host uploads the token's row: 312 bytes, 78 dwords per token. That frees 5 MB.
+- **Larger screens:** at 1024×768 (pitch 1024) the window holds the whole KV cache as well. The cache becomes 9 strips per line, 3 bands of 256 lines: 768 lines. That suits the converter if it accepts the mode.
+
+**Scanout palette** (`scanout_palette_dac.bin`, 256 × 6-bit RGB for the VGA DAC):
+- Byte 128 (S8 zero) is black.
+- u > 128 runs dark red → orange → yellow → white; u < 128 runs dark blue → cyan → white.
+- Brightness ∝ √(|u − 128| / 128), so small values still show.
+- E8 weights read the same way: 127 / 128 are ∓1 / 255, near-black.
+- U8 tensors (p, exp, x²) light up only the warm half.
+- Activations look like dim noise with bright outlier columns. Weight matrices show their row-scale structure. The KV cache grows a band per token.
 
 ---------------------------------------------------------------------------------------------------
 
@@ -426,38 +625,50 @@ final norm, classifier (4 product, 4 reduce, rescale), argmax (9 max + 1 equal)
 Teensy: wait for the notifier, read 1 dword = next token
 ```
 
-**Time per token.**
+**Time per token** (measured inputs: about 93 µs per pass with Python host submission, and
+63 Mpixel/s fill for a two-texture combiner draw with ADD blend at 32 bpp; `measure_more.py`):
 
-- **Commands streamed from the Teensy.**
-  - A draw costs about 40–60 dwords: texture offsets, combiner state, surface offset and a quad
-    of 4 vertices × (position + 2 texcoords). That is about 25 µs at 2 M dwords/s.
-  - 1813 passes → about 45 ms, ≈ **22 tok/s**.
-  - Heads batched (~660 passes) → about 16 ms, ≈ **60 tok/s**.
-- **Command stream resident in VRAM.** The DMA pushbuffer is already in VRAM in nv11.py.
-  - Each token's stream is identical except for a few position-dependent values: the embedding,
-    cos/sin and cache rows, and T (padded to a power of two, so about 10 variants).
-  - Pre-build it once and patch about 30 dwords per token, then the Teensy just moves PUT.
-  - The card is then bound by its own per-draw setup (unknown; perhaps 1–3 µs) plus fill: 131 K
-    pixels at 150–350 Mpix/s is about 0.5 ms.
-  - That would be **several hundred tok/s**, to be measured.
-- **stories15M:** about 7.6 M pixels per token, so fill dominates: about 25–50 ms, or
-  **13–25 tok/s**, with a resident command stream.
+`t ≈ passes × t_pass + pixels / 63 M`.
+
+Counts are from the simulator's pass log, one token at position 63, current scheme. Heads
+batched means the per-head attention passes draw all heads in one quad (per-head constants
+from a texture). The resident column assumes 5 µs per pass, which is a guess until M14.
+
+| model (storage) | passes / with heads batched | pixels | fill time | streamed, 93 µs/pass, batched | resident, 5 µs/pass, batched |
+|---|---|---|---|---|---|
+| stories260K | 1853 / 698 | 0.11 M | 1.8 ms | 67 ms → **15 tok/s** | 5 ms → ~190 tok/s |
+| stories15M (8-bit) | 2099 / 1019 | 4.93 M | 78 ms | 173 ms → **5.8 tok/s** | 83 ms → 12 tok/s |
+| **Minueza-32M (plan A: 8-bit, emb 4-bit)** | 5521 / 1671 | 7.46 M | 118 ms | 273 ms → **3.7 tok/s** | 127 ms → **7.9 tok/s** |
+| Minueza C (all 4-bit) | 5592 / 1742 | 14.58 M | 231 ms | 393 ms → 2.5 tok/s | 240 ms → 4.2 tok/s |
+| stories42M (all 4-bit), estimated: products MACs/2 + trees MACs/8 | ≈2300 / ≈1100 | ≈26 M | 413 ms | 515 ms → 1.9 tok/s | 418 ms → 2.4 tok/s |
+
+- Fill dominates once the stream is resident. Matvec product passes are about 70% of the
+  pixels, and Minueza's lm_head alone is 2.5 M of the 7.5 M (one pixel per 4 MACs).
+- Unbatched Minueza is 5521 passes: 0.51 s at 93 µs, so batching the 12 heads matters as much
+  as making the stream resident.
+- **Smaller targets.** None of the product, reduction, rescale or elementwise passes blends.
+  The measured 63 Mpix/s included a read-modify-write blend, so plain writes may be faster (M13).
+  B8 targets (measured: they store the blue byte) would make single-value surfaces 1 byte per
+  pixel instead of 4. That suits:
+  - the score / softmax / argmax rows
+  - the norm sums
+  - the 4 colour-masked product passes, if each writes its own B8 surface: same pixels, ¼ of the
+    bytes, but the trees then run on 1-value pixels
+  If memory-bound, that is up to 2–4× on the product passes. M13 decides.
+- **The Teensy's part per token:** read one dword (the token id). For plan A, also set one
+  constant colour (the embedding row scale) and the embedding texcoords. For plan D (8-bit
+  embedding from the host), also upload 78 dwords (the S8 row): about 40 µs.
 
 ---------------------------------------------------------------------------------------------------
 
 ## 7. Risks, and what to verify first
 
-1. **Is the ×2/×4 output scale applied before or after the rounding?** The simulator assumes
-   before (as the spec formula reads). If it is after, top-1 falls from 75% to 39%.
-   - Fallback if it is "after": get gain from the input side instead. EXPAND reads of activations
-     give 4× finer products (section 3d.1), and activation units can be made finer.
-   - Settle this first (measurement M1).
-2. **Render-to-texture hazards.** Almost every pass reads the previous pass's output. The 3D
-   pipeline and texture cache must be flushed or invalidated between dependent draws.
-   - What does that cost per pass, and which method does it (a NOP + wait-for-idle, a texture
-     cache invalidate, a semaphore)?
-   - It could dominate the per-pass time.
-3. **Texel addressing exactness.** Reductions read texels at offsets of w/2 with NEAREST sampling
+1. ~~Is the ×2/×4 output scale applied before or after the rounding?~~ **Settled (M1): before**,
+   as the simulator assumed.
+2. ~~Render-to-texture hazards.~~ **Settled (M10 chain): no flush needed** (200 dependent passes
+   exact).
+3. **Texel addressing exactness.** (2048-wide RECT measured exact, M9; transposed and ×2
+   texcoords still to check, M17/M19.) Reductions read texels at offsets of w/2 with NEAREST sampling
    over up to 2048 texels. A texcoord that lands on a texel boundary reads the neighbour.
    - Use texel centres. Check that every pixel reads exactly the intended texel.
 4. **Dithering must be off.** Any dither on 32-bpp writes corrupts the low bits.
@@ -508,3 +719,17 @@ A = 255), and only R is compared.
 | M10 | timing | (i) 1000 draws of a 4×1 quad, dependent (each reads the previous) and independent; (ii) one 1024×1024 two-texture combiner draw at 32 bpp; (iii) a resident pushbuffer segment replayed 1000 times (JUMP back) | per-draw cost with the flush/wait needed for render-to-texture, fill rate, replay rate: the inputs to the tok/s estimate |
 | M11 | `alpha_eq` | ALPHA_FUNC EQUAL with ref 128, alpha = x; colour = constant | the argmax index write |
 | M12 | `rgb565` | modulate into an R5G6B5 target | only if 16-bit tricks are tried later |
+
+**Still needed for Minueza / the bigger models** (M6, M7, M7b, M7c, M8, M9, M10 chain and fill, and M11
+are now measured by `measure_more.py`):
+
+| # | what | why |
+|---|---|---|
+| **M13** | fill rate **without blending** and into a **B8** target (1024×1024, two textures) | the 63 Mpix/s figure is 32 bpp with an ADD blend (read-modify-write). Product and reduction passes don't blend. If they run 2–4× faster, tok/s scales almost linearly (section 6) |
+| **M14** | per-pass cost with the command stream **resident** (a pushbuffer segment replayed with JUMP, 1000 tiny dependent draws) | Minueza has 4000–5000 passes per token: at 93 µs that's 0.4 s; at 5 µs it's 25 ms |
+| M15 | `dot4` (M4) and colour-masked writes: four masked passes into one A8R8G8B8 pixel | the matvec product pass, unmeasured as a whole |
+| M16 | channel routing: DOT3(HALF_BIAS_NEGATE(tex), const (0, 255, 0)) written to R only; alpha portion from the BLUE input | the RoPE partner without stored q_sw rows (`rope_swizzle`) |
+| M17 | INDEX8 **swizzled 2048×2048**: the swizzle bit order, and texcoords ×2 with offsets 0 / 1 on two units with different palettes | the 4-bit embedding (and any 4-bit matrix) |
+| M18 | AB+CD with two constant colours that differ per channel ((r, r, 0, 0) and (0, 0, r, r)) | the embedding row-scale pass |
+| M19 | a texture read with **transposed texcoords** (u follows screen y), NEAREST, 2048 texels | rescale bytes stored as rows but read per pixel row |
+| M3b | `sum_sat`: general-stage sums beyond ±255 | every "sum" level of the trees assumes a clamp |

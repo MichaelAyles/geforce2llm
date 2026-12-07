@@ -1,0 +1,5 @@
+# model files and weight packs are generated, never committed
+*.bin
+*.safetensors
+*.npz
+__pycache__/
