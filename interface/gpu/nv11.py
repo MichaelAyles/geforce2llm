@@ -616,7 +616,7 @@ class Nv11:
         self.note("== RAMIN: DMA objects (class | 0x3000, limit, frame | 2, frame | 2)")
         self.obj[H_VRAM] = self.dma_object(CLASS_DMA_IN_MEM, 0, self.vram_size - 1)
         self.obj[H_NOTIFY] = self.dma_object(CLASS_DMA_IN_MEM, NOTIFY_VRAM, 0xFF)
-        self.obj[H_PUSH] = self.dma_object(CLASS_DMA_FROM_MEM, PUSH_VRAM, PUSH_SIZE - 1)
+        self.obj[H_PUSH] = self.dma_object(CLASS_DMA_FROM_MEM, PUSH_VRAM, getattr(self, "push_dma_size", PUSH_SIZE) - 1)
         self.note("== RAMIN: graphics objects (class, 0, 0, 0)")
         self.obj[H_3D] = self.gr_object(CLASS_CELSIUS)
         self.obj[H_SF2D] = self.gr_object(CLASS_SURF2D)
@@ -1131,9 +1131,10 @@ class Nv11:
     def extend_push_dma(self, size):
         """Grow the pushbuffer ctxdma (H_PUSH, based at PUSH_VRAM) to `size` bytes, so command segments kept in VRAM
         above the ring can be JUMPed to (exec/nv11card.py ResidentNv11Card). The ring itself is unchanged (it still
-        wraps at PUSH_SIZE). Call right after bring_up(), before anything is kicked. UNTESTED on hardware: if PFIFO
-        has cached the old limit, a JUMP past it raises DMA_PUSHER MEM_FAULT (check_errors shows it)."""
-        self.ramin_wr(self.obj[H_PUSH] + 4, size - 1)
+        wraps at PUSH_SIZE). MEASURED: changing the ctxdma after make_channel() has no effect (PFIFO keeps the limit
+        it fetched; a JUMP past it gives DMA_PUSHER MEM_FAULT), so this sets the size the ctxdma is created with:
+        call it BEFORE bring_up()."""
+        self.push_dma_size = size
 
     # ---- one-call bring-up --------------------------------------------------------------------------------------
     def bring_up(self):

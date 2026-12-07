@@ -164,9 +164,9 @@ def main():
         if not link.enable(True) & 2:
             sys.exit("Teensy link would not enable")
         gpu = nv11.Nv11(teensy.TeensyAgp(link), log=lambda s: None)
-        gpu.bring_up()
         if a.resident:
             gpu.extend_push_dma(ResidentNv11Card.SEG_END - nv11.PUSH_VRAM)
+        gpu.bring_up()
         gpu.init_3d()
         card = ResidentNv11Card(gpu, a.barrier) if a.resident else Nv11Card(gpu, a.barrier)
         runner = Runner(card, comp, tok, key_by_tp=a.resident)

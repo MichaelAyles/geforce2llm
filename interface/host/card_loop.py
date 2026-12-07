@@ -3,7 +3,7 @@
 
   card_loop.py [--tokens 120] [--pause 3] [--barrier rebind+ref] [--server http://127.0.0.1:8090]
 
-stories260K through gpu/exec (every multiply, sum, max, exp, rsqrt and argmax in the card's 3D engine; the
+stories260K through gpu/exec, resident mode (every multiply, sum, max, exp, rsqrt and argmax in the card's 3D engine; the
 Teensy patches ~72 dwords per token and reads one dword back: the token id). It's a story model, not a Q&A
 model, so the "questions" are story openings it continues. The display is pointed at the model's working set
 (0xC00000, pitch 640, 8-bit, diverging palette): KV cache, products, reduction trees, vectors and logits, live.
@@ -48,6 +48,8 @@ def main():
     ap.add_argument("--barrier", default="rebind+ref")
     ap.add_argument("--server", default="http://127.0.0.1:8090")
     ap.add_argument("--no-scanout", action="store_true")
+    ap.add_argument("--stream", action="store_true", help="send every token's ~58k command dwords over the link "
+                    "(5 tok/s) instead of keeping each command stream resident in VRAM and patching ~72 (60 tok/s)")
     a = ap.parse_args()
 
     import calib
@@ -55,7 +57,7 @@ def main():
     import scanout
     import teensy
     from compiler import Compiler, WS_BASE
-    from nv11card import Nv11Card
+    from nv11card import Nv11Card, ResidentNv11Card
     from run import Runner
 
     post(a.server, {"type": "info", "text": "loading stories260K onto the GeForce2 MX ..."})
@@ -68,9 +70,12 @@ def main():
 
     def bring_up():
         gpu = nv11.Nv11(agp, log=lambda s: None)
+        if not a.stream:
+            gpu.extend_push_dma(ResidentNv11Card.SEG_END - nv11.PUSH_VRAM)
         gpu.bring_up()
         gpu.init_3d()
-        runner = Runner(Nv11Card(gpu, a.barrier), comp, tok)
+        card = Nv11Card(gpu, a.barrier) if a.stream else ResidentNv11Card(gpu, a.barrier)
+        runner = Runner(card, comp, tok, key_by_tp=not a.stream)
         nbytes, dt = runner.load()
         if not a.no_scanout:
             scanout.palette(agp, "diverging")
