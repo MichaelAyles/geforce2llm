@@ -1,0 +1,6 @@
+# model files are downloaded, never committed
+*.bin
+*.model
+*.pt
+*.npz
+__pycache__/
