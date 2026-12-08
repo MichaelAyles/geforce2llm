@@ -26,7 +26,10 @@ NETS = {"260K": ("stories260K.bin", "tok512.bin"),
         "minueza": ("minueza", None),
         # our own 12M Q&A model (gpu/train: dim 384, 6 layers, vocab 4096, trained with 8-bit fake
         # quantisation): the fine-tune's best.bin and its sentencepiece tokenizer in llama2.c format
-        "q12": ("q12/best.bin", "q12/tok4096.bin")}
+        "q12": ("q12/best.bin", "q12/tok4096.bin"),
+        # its 28M successor (gpu/train v2: dim 512, 8 layers, 8 heads, hidden 1408, same tokenizer)
+        "q28": ("q28/best.bin", "q28/tok4096.bin")}
+CHAT_NETS = ("q12", "q28")          # BOS <|user|> question <|assistant|> ... EOS (ChatTokenizer)
 
 
 def load_net(name="260K", seq_len=None):
@@ -36,7 +39,7 @@ def load_net(name="260K", seq_len=None):
         cfg, w = load_hf(os.path.join(MODEL_DIR, ck), seq_len or 512)
         return cfg, w, HFTokenizer(os.path.join(MODEL_DIR, ck))
     cfg, w = load_checkpoint(os.path.join(MODEL_DIR, ck))
-    if name == "q12":
+    if name in CHAT_NETS:
         if seq_len:
             cfg.seq_len = seq_len
         return cfg, w, ChatTokenizer(os.path.join(MODEL_DIR, tk), cfg.vocab_size)

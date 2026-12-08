@@ -2,12 +2,13 @@
 """A chat model on the GeForce2 MX, forever: ask it the questions of ask_loop.py and stream the answers to the
 capture page's chat panel.
 
-  mz_loop.py [--model minueza|q12] [--temperature 0.7] [--max 80] [--pause 3] [--barrier rebind+ref]
+  mz_loop.py [--model minueza|q12|q28] [--temperature 0.7] [--max 80] [--pause 3] [--barrier rebind+ref]
              [--server http://127.0.0.1:8090] [--sim] [--check]
 
   --model minueza   Minueza-32M-Chat (default), ChatML, ends at <|im_end|>
   --model q12       our 12M Q&A model (gpu/train): BOS <|user|> question <|assistant|>, ends at EOS; asked
                     ask_loop.py's questions plus some of its own training questions (gpu/train/questions.py)
+  --model q28       its 28M successor (dim 512, 8 layers; same prompt format and questions)
   --temperature T   sample at temperature T by Gumbel-max on the card: the logits plus T x a window of a resident
                     Gumbel-noise table (the host picks the window per token), then the same argmax; still one
                     dword read back a token. 0 = greedy (bit-exact with the simulator).
@@ -21,7 +22,8 @@ or the 256-token context.
 The display is pointed at the working set (VRAM 0, 8-bit, diverging palette: 128 = black): vectors, attention
 rows, logits, the product/reduction zone, the KV cache. Minueza: pitch 640 in the current (640x480) mode;
 q12: VBE 145h 1600x1200, CRTC pitch 1664 (1600 bytes of each working-set row on screen), the whole working set
-visible. The working set's labelled map goes to the capture page (POST /layout) for its memory-map overlay.
+visible. q28: the same mode, CRTC pitch 2048 (its 512-pixel K cache rows): the left 1600 bytes of the first
+1200 working-set rows on screen. The working set's labelled map goes to the capture page (POST /layout) for its memory-map overlay.
 
   --sim     the same passes on SimCard (no hardware; slow): checks the loop end to end
   --check   card and SimCard in lockstep on the first question; stops at the first differing token id
@@ -45,7 +47,7 @@ def post_layout(server, comp, label, cfg):
     """the scanout window's memory map (compiler_mz.layout_map) to the capture page's overlay (POST /layout)"""
     import json
     import urllib.request
-    lay = comp.layout_map((comp.width, min(1200, comp.ws_rows)) if comp.width >= 1600 else (640, 480))
+    lay = comp.layout_map((1600, min(1200, comp.ws_rows)) if comp.width >= 1600 else (640, 480))
     lay["model"] = f"{label} ({cfg.dim} wide, {cfg.n_layers} layers, ctx {cfg.seq_len})"
     req = urllib.request.Request(server + "/layout", data=json.dumps(lay).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
@@ -67,16 +69,16 @@ def main():
     ap.add_argument("--once", action="store_true", help="each question once, then exit")
     ap.add_argument("--queue", action="store_true", help="visitors' questions first, from public_server.py's "
                     "queue at --server (its private port); the own list fills in when nobody is waiting")
-    ap.add_argument("--model", default="minueza", choices=["minueza", "q12"])
+    ap.add_argument("--model", default="minueza", choices=["minueza", "q12", "q28"])
     ap.add_argument("--temperature", type=float, default=0.7)
     ap.add_argument("--seed", type=int, default=None)
-    ap.add_argument("--wide", action="store_true", help="Minueza in the 1600 x 1200 layout (q12 always is)")
+    ap.add_argument("--wide", action="store_true", help="Minueza in the 1600 x 1200 layout (q12 and q28 always are)")
     ap.add_argument("--vbe", default="auto", help="VBE mode to set first (int 10h 4F02 through teensy_post.py): "
                     "auto = 4145 (1600x1200x8) for a wide working set, none for pitch 640 (mode left as it is)")
     a = ap.parse_args()
 
     import numpy as np
-    from compiler_mz import MODELS, build, SEG_BASE, SEG_END
+    from compiler_mz import MODELS, build, SEG_BASE
     from run import Runner
 
     label = MODELS[a.model]["label"]
@@ -84,7 +86,7 @@ def main():
     cfg, w, tok, gm, comp = build(a.model, a.temperature, wide=a.wide)
     rng = np.random.default_rng(a.seed)
     questions = list(QUESTIONS)
-    if a.model == "q12":
+    if a.model in ("q12", "q28"):
         sys.path.insert(0, str(HERE.parent / "gpu" / "train"))
         import importlib.util
         spec = importlib.util.spec_from_file_location("train_questions", HERE.parent / "gpu" / "train" / "questions.py")
@@ -103,10 +105,10 @@ def main():
         import scanout
         from nv11card import PiecedNv11Card
         gpu = nv11.Nv11(agp, log=lambda s: None)
-        gpu.extend_push_dma(SEG_END - nv11.PUSH_VRAM)
+        gpu.extend_push_dma(comp.seg_end - nv11.PUSH_VRAM)
         gpu.bring_up()
         gpu.init_3d()
-        card = PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=SEG_END)
+        card = PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=comp.seg_end)
         runner = Runner(card, comp, tok, key_by_tp=True)
         nbytes, dt = runner.load()
         if not a.no_scanout:

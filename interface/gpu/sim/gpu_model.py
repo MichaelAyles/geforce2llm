@@ -784,7 +784,7 @@ class GPUModel:
     def attention(self, l, q, pos, R):
         hw, log, c, O = self.hw, self.log, self.cfg, self.hw.one
         hs, T = c.head_size, pos + 1
-        Tp = pow2(T)
+        Tp = max(pow2(T), int(self.o.get("min_tp", 1)))   # min_tp: no attention narrower than this
         ku, vu = self.unit(f"L{l}.k_rope"), self.unit(f"L{l}.v")
         win = self.o["win"]
         outs, probs = [], []

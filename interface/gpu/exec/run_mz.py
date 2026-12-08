@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minueza-32M-Chat (or --model q12) on the GeForce2 MX's 3D engine (compiler_mz.py, plan D), or on SimCard.
+"""Minueza-32M-Chat (or --model q12 / q28) on the GeForce2 MX's 3D engine (compiler_mz.py, plan D), or on SimCard.
 
   run_mz.py --card [--question Q] [--tokens N]       answer greedily, print tok/s
   run_mz.py --card --check                           SimCard in lockstep: compare every token id
@@ -20,8 +20,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "..", "host"))
 import mz_calib  # noqa: E402  (first)
 import numpy as np  # noqa: E402
-from compiler import pow2  # noqa: E402
-from compiler_mz import MODELS, build, SEG_BASE, SEG_END, WS_BASE  # noqa: E402
+from compiler_mz import MODELS, build, SEG_BASE, WS_BASE, VRAM_END  # noqa: E402
 from run import Runner, pass_rows  # noqa: E402
 
 
@@ -52,14 +51,38 @@ def main():
     if a.dry:
         from nv11card import DryCard
         comp.load_uploads()
-        for pos in (0, 63, 255):
-            passes, _ = comp.compile(pow2(pos + 1))
+        for pos in (0, 63, cfg.seq_len - 1):
+            passes, _ = comp.compile(comp.tp(pos))
             env = {"token": 1, "pos": pos}
             print(f"pos {pos}: {len(passes)} passes, {sum(p.pixels(env) for p in passes)} pixels,",
                   DryCard(a.barrier).count(passes, env))
         for off, n, name in comp.vram_map()[:3]:
             print(f"{off:#09x} {n:9d} {name}")
         print(f"... const end {comp.mem.cur:#x}")
+        # the resident command segments every Tp variant needs, built as PiecedNv11Card would (writes dropped)
+        import nv11
+        from nv11card import PiecedNv11Card
+
+        class NoGpu:
+            ref = 0
+
+            def fb_write(self, off, words):
+                pass
+        pc = PiecedNv11Card(NoGpu(), a.barrier, seg_base=SEG_BASE, seg_end=VRAM_END)   # measured, not capped
+        for Tp in comp.tps():
+            for k, ps in comp.pieces(Tp):
+                if k not in pc.resident:
+                    pc.build(k, ps, {"token": 1, "pos": Tp - 1, "noise": 0}, lead_barrier=True)
+        ups = comp.mem.uploads
+        nconst = sum(len(u.data) for u in ups)
+        print(f"working set {comp.ws_rows} rows x {comp.pitch} = {comp.ws_rows * comp.pitch} bytes; constants "
+              f"{nconst} bytes in {len(ups)} uploads, {comp.mem.cur:#x}..{VRAM_END:#x} free "
+              f"({VRAM_END - comp.mem.cur} bytes)")
+        print(f"hole {nv11.PUSH_VRAM:#x}..{comp.seg_end:#x}: ring + notifier, resident segments {SEG_BASE:#x}.."
+              f"{pc.next_seg:#x} ({pc.used()} bytes, {comp.seg_end - pc.next_seg} spare)")
+        if pc.next_seg > comp.seg_end:
+            print("RESIDENT SEGMENTS OVERFLOW the hole: raise the model's seg_end")
+            return 1
         return 0
     link = None
     if a.sim:
@@ -78,11 +101,11 @@ def main():
             print(f"link nibble delay was {d} cycles: back to the firmware default 16", file=sys.stderr)
             link.set_delay(16)
         gpu = nv11.Nv11(teensy.TeensyAgp(link), log=lambda s: None)
-        gpu.extend_push_dma(SEG_END - nv11.PUSH_VRAM)
+        gpu.extend_push_dma(comp.seg_end - nv11.PUSH_VRAM)
         gpu.bring_up()
         gpu.init_3d()
         card = Nv11Card(gpu, a.barrier) if a.stream else \
-            PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=SEG_END)
+            PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=comp.seg_end)
     runner = Runner(card, comp, tok, key_by_tp=not a.sim)
     try:
         t0 = time.time()
@@ -139,7 +162,7 @@ def main():
             pos = a.bisect
             sc = Nv11Card(gpu, a.barrier) if gpu else card
             sc.begin_program()
-            Tp = pow2(pos + 1)
+            Tp = comp.tp(pos)
             passes, _ = comp.compile(Tp)
             env = {"token": out[pos], "pos": pos}
             card.upload(comp.token_uploads(out[pos]))

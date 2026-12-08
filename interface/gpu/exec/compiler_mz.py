@@ -51,22 +51,48 @@ WS_BASE = 0
 SEG_BASE = nv11.NOTIFY_VRAM + 0x1000          # resident command segments, inside the push ctxdma
 SEG_END = 0x00D00000
 VRAM_END = 0x01F00000                         # RAMIN above
+SEG_END_Q28 = 0x00960000                      # q28 (ctx 128, min_tp 32): 1.10 MB of segments in 1.24 MB (run_mz --dry)
 
 
 class HoleMem(ConstMem):
     """ConstMem that skips reserved ranges and stops at an end address"""
 
-    def __init__(self, base, holes, end):
+    def __init__(self, base, holes, end, pack=False):
+        """pack: first fit -- an upload goes into the lowest gap left before a hole (or by alignment) that holds
+        it, not only at the end (q28: an h3 tile that does not fit below the hole otherwise leaves 0.7 MB unused);
+        and constants with the same bytes are stored once (read-only: q28's exp / lse palettes repeat, 87 KB)"""
         super().__init__(base)
-        self.holes, self.end = holes, end
+        self.holes, self.end, self.pack = holes, end, pack
+        self.gaps = []                  # [start, end) left unused below the current end
+        self.same = {}                  # (bytes, align) -> offset
 
     def put(self, name, data, align=C.TEX_OFFSET_ALIGN):
-        n = len(bytes(data))
+        data = bytes(data)
+        if self.pack and (data, align) in self.same:
+            return self.same[(data, align)]
+        if self.pack:
+            self.same[(data, align)] = off = self._place(name, data, align)
+            return off
+        return self._place(name, data, align)
+
+    def _place(self, name, data, align):
+        n = len(data)
+        if self.pack:
+            for i, (a, b) in enumerate(self.gaps):
+                off = (a + align - 1) // align * align
+                if off + n <= b:
+                    self.uploads.append(Upload(off, data, name))
+                    self.gaps[i:i + 1] = [g for g in ((a, off), (off + n, b)) if g[1] - g[0] >= 64]
+                    return off
         cur = (self.cur + align - 1) // align * align
         for a, b in self.holes:
             if cur < b and a < cur + n:
                 cur = (b + align - 1) // align * align
         assert cur + n <= self.end, f"VRAM full at {name} ({cur:#x} + {n})"
+        if self.pack and cur > self.cur:          # skipped: the bytes before the next hole (or before cur)
+            top = min([a for a, b in self.holes if self.cur <= a < cur] + [cur])
+            if top - self.cur >= 64:
+                self.gaps.append((self.cur, top))
         self.cur = cur
         return super().put(name, data, align)
 
@@ -84,15 +110,17 @@ def runs(keys):
 
 class MzCompiler(Compiler):
     def __init__(self, gm, cfg, seg_end=SEG_END, pitch=PITCH, tile=TILE, za_rows=ZA_ROWS, temperature=0.0,
-                 noise_k=NOISE_K, width=None, screen_rows=0):
+                 noise_k=NOISE_K, width=None, screen_rows=0, pack=False):
         """pitch: the working set's row stride in bytes (= the scanout pitch that shows it); width: the bytes of
         each row used (default: all; 1600 with pitch 1664 for a 1600 x 1200 screen: 1600 = 12.5 x 128, so odd
         rows would not start 128-byte aligned and per-row TEX_OFFSETs (softmax rows, vectors) would be refused);
         tile: lm_head rows per tile; za_rows: the product / reduction zone's height;
         screen_rows: pad the working set to this many rows (everything on screen not written by a pass is 128);
+        pack: fill the gaps below the hole first (HoleMem);
         temperature > 0: sample (Gumbel-max on the card, env["noise"] in [0, noise_k) picks the noise per token)
         instead of the greedy argmax"""
         self.gm, self.cfg, self.hw = gm, cfg, gm.hw
+        self.min_tp = int(gm.o.get("min_tp", 1))     # gpu_model option: attention at least this wide
         self.temperature, self.noise_k = float(temperature), noise_k
         assert pitch % 64 == 0, "TEX_NPOT_PITCH and the render-target pitch: a multiple of 64"
         self.width = width or pitch
@@ -112,10 +140,18 @@ class MzCompiler(Compiler):
         self.RT8 = Target(WS_BASE, self.pitch, self.width, rows, "B8")
         self.TEX = Tex(WS_BASE, self.pitch, self.PX, rows)
         self.seg_end = seg_end
-        self.mem = HoleMem(WS_BASE + rows * self.pitch, [(nv11.PUSH_VRAM, seg_end)], VRAM_END)
+        self.mem = HoleMem(WS_BASE + rows * self.pitch, [(nv11.PUSH_VRAM, seg_end)], VRAM_END, pack)
         self._constants()
         self.programs = {}
         self.marks = {}
+
+    def tp(self, pos):
+        """the attention width (pass-list variant) of position pos: pow2(pos + 1), at least min_tp"""
+        return max(pow2(pos + 1), self.min_tp)
+
+    def tps(self):
+        """every Tp variant up to the context"""
+        return sorted({self.tp(p) for p in range(self.cfg.seq_len)})
 
     def pieces(self, Tp):
         """the token's passes as resident pieces: common piece i (identical for every Tp: key ("C", i)) and layer
@@ -293,11 +329,18 @@ class MzCompiler(Compiler):
             else:
                 hh = (W + 1) // 2
                 segs = [(0, hh, ZA.x, ZA.y), (hh, W, ZA.x, ZA.y + rows_px)]
+            wal = -(-W // 32) * 32
             if W <= 96:
                 P1 = ZA.sub("P1", 96, 0, 64, rows_px)
+            elif len(segs) == 1 and wal + (W + 1) // 2 <= self.PX:
+                # beside the products when the first level's half fits there (q28: W 128 in a 512-pixel zone);
+                # below them, h1/h3 (352 rows) and the lm_head tiles (511) would run past the zone's 512 rows
+                P1 = ZA.sub("P1", wal, 0, self.PX - wal, rows_px)
             else:
                 P1 = ZA.sub("P1", 0, len(segs) * rows_px, self.PX, rows_px)
             P0 = ZA.sub("P0", 0, 0, self.PX, rows_px)
+            assert P1.y + P1.h <= ZA.y + ZA.h and len(segs) * rows_px <= ZA.h, \
+                f"{name}: products / reduction past the {ZA.h}-row product zone"
             for k in range(4):
                 hk = (trows - k + 3) // 4
                 if hk <= 0:
@@ -509,7 +552,7 @@ class MzCompiler(Compiler):
     def attention(self, l, q: Vec, Tp):
         gm, hw, c = self.gm, self.hw, self.cfg
         hs, H, kvm = c.head_size, c.n_heads, c.kv_mul
-        T_lo = Tp // 2 + 1 if Tp > 1 else 1
+        T_lo = Tp // 2 + 1 if Tp > self.min_tp else 1          # every T this variant runs
         Tpx = self.px(Tp)
         Lv = GM.nlev(Tp)
         ku, vu = gm.unit(f"L{l}.k_rope"), gm.unit(f"L{l}.v")
@@ -712,7 +755,7 @@ class MzCompiler(Compiler):
     def load_uploads(self, fill=128):
         """constants, palettes, weights, and the working set's initial state: everything 128 (S8 zero, black on
         the diverging scanout palette) except the U8 zero texel and the logits image (0: argmax padding)"""
-        for Tp in [1 << i for i in range(int(np.log2(self.cfg.seq_len)) + 1)]:
+        for Tp in self.tps():
             self.compile(Tp)
         ws = np.full((self.ws_rows, self.pitch), fill, np.uint8)
         z0, lg = self.v["z0"], self.v["logits"]
@@ -817,7 +860,7 @@ class MzCompiler(Compiler):
 
     def vram_map(self):
         rows = [(WS_BASE, self.ws_rows * self.pitch, f"working set ({self.ws_rows} rows of {self.pitch})")]
-        rows += [(u.offset, len(u.data), u.name) for u in self.mem.uploads]
+        rows += sorted((u.offset, len(u.data), u.name) for u in self.mem.uploads)
         return rows
 
 
@@ -829,6 +872,10 @@ MODELS = {
     # of 1536 rows and a 384-row product zone (the p.V product image is 6 heads x 64 rows)
     "q12": dict(label="Q&A-12M", layout=dict(pitch=1664, width=1600, tile=1536, za_rows=384,
                                                            screen_rows=1200)),
+    # its 28M successor (gpu/train v2, dim 512, 8 layers, 8 heads of 64, hidden 1408): K cache rows are 512 pixels
+    # wide, so the pitch is 2048 (a 1600 x 1200 screen at CRTC pitch 2048 shows the left 1600 bytes of each row);
+    # lm_head in tiles of 2044 rows, and a 512-row product zone (the p.V product image is 8 heads x 64 rows)
+    "q28": dict(label="Q&A-28M", layout=dict(pitch=2048, za_rows=512, pack=True, seg_end=SEG_END_Q28)),
 }
 
 
@@ -841,7 +888,7 @@ def build(net="minueza", temperature=0.0, cal_len=80, wide=False, **layout):
     import mz_calib
     cfg, w, tok, gm = mz_calib.calibrated(cal_len=cal_len, net=net)
     kw = dict(MODELS[net]["layout"])
-    if wide:
+    if wide and net == "minueza":       # the others have their own wide layouts
         kw.update(WIDE)
         if net == "minueza":            # 1041 rows; padding to 1200 does not fit in VRAM with its 24 MB of weights
             kw.pop("screen_rows")       # (rows 1041.. of the screen show the start of the constants)

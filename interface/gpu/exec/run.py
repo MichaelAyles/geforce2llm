@@ -46,7 +46,7 @@ class Runner:
 
     def step(self, token, pos, extra=None):
         """extra: more env values, e.g. {"noise": k} (compiler_mz sampling: the noise window)"""
-        Tp = pow2(pos + 1)
+        Tp = self.comp.tp(pos) if hasattr(self.comp, "tp") else pow2(pos + 1)
         passes, _ = self.comp.compile(Tp)
         env = {"token": token, "pos": pos, **(extra or {})}
         if hasattr(self.comp, "token_uploads"):          # plan D: the host writes the embedding row

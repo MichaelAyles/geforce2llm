@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Minueza-32M-Chat (or --model q12) through SimCard (compiler_mz's passes, executed per pixel) beside the simulator's own forward
+"""Minueza-32M-Chat (or --model q12 / q28) through SimCard (compiler_mz's passes, executed per pixel) beside the simulator's own forward
 pass (gpu/sim/gpu_model.py, calibrated by mz_calib.py): the generated tokens and every recorded intermediate site
 must agree bit for bit.
 
-  python3 verify_mz.py [--model minueza|q12] [--pitch 1600] [--tokens 40] [--question "What is the capital of France?"] [--quiet]
+  python3 verify_mz.py [--model minueza|q12|q28] [--pitch 1600] [--tokens 40] [--question "What is the capital of France?"] [--quiet]
 
 The prompt is the chat template of the question; generation is greedy.
 """
@@ -16,7 +16,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mz_calib  # noqa: E402  (first: the simulator's gpu_model)
 import numpy as np  # noqa: E402
-from compiler import pow2  # noqa: E402
 from compiler_mz import MODELS, build  # noqa: E402
 from simcard import SimCard  # noqa: E402
 from verify import run_with_sites  # noqa: E402
@@ -39,7 +38,7 @@ def main():
     card = SimCard()
     ups = comp.load_uploads()
     card.upload(ups)
-    print(f"compiled {int(np.log2(cfg.seq_len)) + 1} Tp variants, {sum(len(u.data) for u in ups) / 1e6:.2f} MB "
+    print(f"compiled {len(comp.tps())} Tp variants, {sum(len(u.data) for u in ups) / 1e6:.2f} MB "
           f"uploaded in {time.time() - t0:.1f} s; working set {comp.ws_rows} rows; const end {comp.mem.cur:#x}")
     ids = tok.chat(a.question)
     gm.reset()
@@ -54,7 +53,7 @@ def main():
         t1 = time.time()
         gm.forward(tokg, pos, Rg)
         t2 = time.time()
-        passes, sites = comp.compile(pow2(pos + 1))
+        passes, sites = comp.compile(comp.tp(pos))
         env = {"token": tokc, "pos": pos}
         card.upload(comp.token_uploads(tokc))
         if pos >= a.start:
@@ -79,7 +78,7 @@ def main():
         if bad and not a.quiet:
             print(f"pos {pos}: {len(bad)} sites differ: {bad[:6]}", flush=True)
         if not a.quiet and pos % 10 == 0:
-            print(f"pos {pos:4d}  Tp {pow2(pos + 1):3d}  passes {len(passes)}  gm {t2 - t1:.2f} s  "
+            print(f"pos {pos:4d}  Tp {comp.tp(pos):3d}  passes {len(passes)}  gm {t2 - t1:.2f} s  "
                   f"simcard {t3 - t2:.2f} s", flush=True)
         if out_g[-1] == tok.eos and pos + 1 >= len(ids):
             break
