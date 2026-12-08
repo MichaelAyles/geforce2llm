@@ -5,15 +5,15 @@ rmsnorm eps 1e-5, RoPE with freq = 10000^(-(i % head_size)/head_size)).  Every
 intermediate the GPU version also produces is recorded under the same name, so the two
 can be compared op by op (and, later, against values read back from the real card).
 
-Model files are not in the repository: point LLM_MODEL_DIR (default: the scratchpad
-used when this was written) at a directory holding stories260K.bin and tok512.bin from
-https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K
+Model files are not in the repository: point LLM_MODEL_DIR (default: ~/.cache/geforce2llm-dl) at a directory
+holding stories260K.bin and tok512.bin from https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K,
+plus the minueza/, q12/ and q28/ folders; the calibration pickles are cached there too
 """
 import os
 import struct
 import numpy as np
 
-MODEL_DIR = os.environ.get("LLM_MODEL_DIR", "/tmp/claude-1000/s/175030371435/scratchpad/dl")
+MODEL_DIR = os.environ.get("LLM_MODEL_DIR", os.path.expanduser("~/.cache/geforce2llm-dl"))
 
 # --net name -> (checkpoint, tokenizer), all from huggingface.co/karpathy/tinyllamas (the 15M/42M
 # models use llama2.c's 32000-token tokenizer.bin, the 260K one its own 512-token tok512.bin)

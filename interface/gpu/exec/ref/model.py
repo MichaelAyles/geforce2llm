@@ -13,7 +13,7 @@ import os
 import struct
 import numpy as np
 
-MODEL_DIR = os.environ.get("LLM_MODEL_DIR", "/tmp/claude-1000/s/175030371435/scratchpad/dl")
+MODEL_DIR = os.environ.get("LLM_MODEL_DIR", os.path.expanduser("~/.cache/geforce2llm-dl"))
 
 
 class Config:
