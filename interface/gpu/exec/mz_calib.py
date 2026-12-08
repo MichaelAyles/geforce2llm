@@ -42,6 +42,10 @@ Q12_CAL = ["What is the capital of Spain?", "What colour is grass?", "How many l
            "What is 3 + 4?", "What is a computer?", "Why do birds fly south?", "Who are you?",
            "What is the sun?", "Tell me something about dogs.", "What is water made of?"]
 NETS = {"minueza": "minueza", "q12": "q12"}
+# per-model calibration options on top of DEFAULT_OPTS. q12: BOS left out of the activation ranges (its
+# attention-sink residual would cost every other token ~3 bits: simulated greedy answers 2/10 -> 8+/10 equal to
+# float) and no smoothing (the model was trained with 8-bit fake quantisation of the unsmoothed tensors)
+NET_OPTS = {"q12": dict(skip_bos=True, alpha=0.0)}
 
 
 def site_stats_skip(fm, streams, cfg, skip):
@@ -73,6 +77,7 @@ def site_stats_skip(fm, streams, cfg, skip):
 def calibrated(opts=None, cal_len=80, verbose=True, net="minueza"):
     """-> (cfg, w, tok, gm) for Minueza (or net="q12"), gm calibrated and reset"""
     o = dict(DEFAULT_OPTS)
+    o.update(NET_OPTS.get(net, {}))
     o.update(opts or {})
     key = "_".join(f"{k}={o[k]}" for k in sorted(o)).replace(" ", "") + f"_cal{cal_len}_ctx{SEQ_LEN}"
     cache = os.path.join(MODEL_DIR, f"{net}_exec_calib_{key}.pkl")
