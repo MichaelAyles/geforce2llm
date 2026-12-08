@@ -875,7 +875,8 @@ MODELS = {
     # its 28M successor (gpu/train v2, dim 512, 8 layers, 8 heads of 64, hidden 1408): K cache rows are 512 pixels
     # wide, so the pitch is 2048 (a 1600 x 1200 screen at CRTC pitch 2048 shows the left 1600 bytes of each row);
     # lm_head in tiles of 2044 rows, and a 512-row product zone (the p.V product image is 8 heads x 64 rows)
-    "q28": dict(label="Q&A-28M", layout=dict(pitch=2048, za_rows=512, pack=True, seg_end=SEG_END_Q28)),
+    "q28": dict(label="Q&A-28M", layout=dict(pitch=2048, za_rows=512, pack=True, seg_end=SEG_END_Q28,
+                                             noise_k=256)),     # sampling: 2048 windows (~270 KB) do not fit
 }
 
 
