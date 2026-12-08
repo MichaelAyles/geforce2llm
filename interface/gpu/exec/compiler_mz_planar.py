@@ -147,3 +147,16 @@ class PlanarMzCompiler(CM.MzCompiler):
                     quads.append(Quad(X, Y, X + b - a, Y + 1, Map(s0=rx + 0.5, sx=0, t0=ry + a - pb, tx=1, ty=0)))
                 self.emit(f"{name}.{t} interleave plane {k}", sel, quads, (self.TEX8, None), mask=1 << k)
         return Vec(out, rows, out_unit, "S8")
+
+
+def build(net="minueza", planar=True, wide=False, cal_len=80, **layout):
+    """compiler_mz.build for either class (mz_calib imported first by the caller): -> (cfg, w, tok, gm, comp)"""
+    import mz_calib
+    cfg, w, tok, gm = mz_calib.calibrated(cal_len=cal_len, net=net)
+    kw = dict(CM.MODELS[net]["layout"])
+    if wide:
+        kw.update(CM.WIDE)
+        if net == "minueza":
+            kw.pop("screen_rows")
+    kw.update(layout)
+    return cfg, w, tok, gm, (PlanarMzCompiler if planar else CM.MzCompiler)(gm, cfg, **kw)

@@ -142,7 +142,7 @@ def bucket_envs(Tp, token_range=(0, 1)):
     """every env of a token whose position has pow2(pos + 1) == Tp (and two tokens: the token only moves reads of
     constant tables)"""
     lo = Tp // 2 if Tp > 1 else 0
-    return [{"token": t, "pos": pos} for pos in range(lo, Tp) for t in token_range]
+    return [{"token": t, "pos": pos, "noise": 0} for pos in range(lo, Tp) for t in token_range]
 
 
 class Footprints:
@@ -271,6 +271,21 @@ def emitter_count(passes, env, mode="rebind+ref"):
     return d.em.stats["barriers"]
 
 
+def barrier_counts(comp, Tp, granule=1):
+    """-> dict for one Tp: passes; 'every gap' (a barrier between every two passes); 'today' (the Emitter's
+    rule as run on the card, + each resident piece's lead barrier); 'exact' (byte-exact RAW, original order);
+    'scheduled' (ASAP epochs, the minimum for these buffers); 'scheduled+war'"""
+    lists = [ps for _, ps in comp.pieces(Tp)] if hasattr(comp, "pieces") else [comp.compile(Tp)[0]]
+    env = {"token": 1, "pos": Tp - 1, "noise": 0}
+    f = Footprints(bucket_envs(Tp))
+    r = dict(passes=sum(len(ps) for ps in lists), every=sum(len(ps) for ps in lists) - 1 + len(lists))
+    r["today"] = sum(emitter_count(ps, env) + 1 for ps in lists)
+    r["exact"] = sum(count_exact(ps, f, granule) for ps in lists)
+    r["scheduled"] = sum(n_barriers(schedule(ps, f, granule)) for ps in lists)
+    r["scheduled+war"] = sum(n_barriers(schedule(ps, f, granule, war_barrier=True)) for ps in lists)
+    return r
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # compiler wrapper
 
@@ -311,7 +326,23 @@ class Scheduled:
         """each resident piece scheduled on its own (a piece is a separate segment; common pieces stay identical
         for every Tp because their passes are)"""
         if ("pieces", Tp) not in self.memo:
-            self.memo[("pieces", Tp)] = [(k, self._sched(ps, Tp)) for k, ps in self.comp.pieces(Tp)]
+            out = []
+            for k, ps in self.comp.pieces(Tp):
+                if isinstance(k, tuple) and k[0] == "C":
+                    # a common piece is built once and replayed at every position: schedule it against the
+                    # footprints of every position, not just this Tp's
+                    if ("common", k) not in self.memo:
+                        if "all" not in self.fps:
+                            S = self.comp.cfg.seq_len
+                            self.fps["all"] = Footprints([{"token": t, "pos": p, "noise": 0}
+                                                          for p in range(S) for t in (0, 1)])
+                        f = self.fps["all"]
+                        self.memo[("common", k)] = schedule(ps, f, self.granule, self.war_barrier) \
+                            if self.reorder else with_barriers_in_order(ps, f, self.granule)
+                    out.append((k, self.memo[("common", k)]))
+                else:
+                    out.append((k, self._sched(ps, Tp)))
+            self.memo[("pieces", Tp)] = out
         return self.memo[("pieces", Tp)]
 
 

@@ -217,11 +217,12 @@ def run_model(gpu, a):
     from run import Runner
     from simcard import SimCard
     from nv11card import ResidentNv11Card, PiecedNv11Card
-    if a.run.startswith("mz"):
-        from compiler_mz import MzCompiler, SEG_BASE, SEG_END
-        from compiler_mz_planar import PlanarMzCompiler
-        cfg, w, tok, gm = mz_calib.calibrated()
-        comp = (PlanarMzCompiler(gm, cfg, i8_direct=a.i8_direct) if a.run == "mz-planar" else MzCompiler(gm, cfg))
+    if a.run != "stories":
+        from compiler_mz import SEG_BASE, SEG_END
+        from compiler_mz_planar import build
+        cfg, w, tok, gm, comp = build("q12" if a.run.startswith("q12") else "minueza",
+                                      planar=a.run.endswith("planar"), wide=a.wide)
+        comp.i8_direct = a.i8_direct
         ids = tok.chat(a.question)
         cls = fastcard.FastPiecedCard if a.fast else PiecedNv11Card
         card = cls(gpu, "rebind+ref", seg_base=SEG_BASE, seg_end=SEG_END)
@@ -290,7 +291,8 @@ def main():
     ap.add_argument("--fill", action="store_true")
     ap.add_argument("--i8", action="store_true")
     ap.add_argument("--host", action="store_true")
-    ap.add_argument("--run", choices=["stories", "mz", "mz-planar"])
+    ap.add_argument("--run", choices=["stories", "mz", "mz-planar", "q12", "q12-planar"])
+    ap.add_argument("--wide", action="store_true", help="Minueza in the 1600 x 1200 layout")
     ap.add_argument("--sched", action="store_true")
     ap.add_argument("--fast", action="store_true")
     ap.add_argument("--teensy-poll", action="store_true", help="--fast: poll REF on the Teensy (one round trip)")
@@ -304,7 +306,7 @@ def main():
     if not a.go:
         sys.exit("card_bench.py talks to the card: add --go when the card is yours to use")
     global mz_calib
-    if a.run and a.run.startswith("mz"):
+    if a.run and a.run != "stories":
         import mz_calib  # noqa: F401  (before anything imports exec/ref)
     link, gpu = bring_up()
     try:

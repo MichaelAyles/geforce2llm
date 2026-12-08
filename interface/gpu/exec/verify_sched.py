@@ -7,6 +7,7 @@ whole working set must be identical after every token.
   python3 verify_sched.py --model stories [--tokens 40] [--granule 1] [--in-order]
   python3 verify_sched.py --model mz [--tokens 12]
   python3 verify_sched.py --model stories --negative     the detector must fire when barriers are dropped
+  python3 verify_sched.py --model mz --counts           barrier counts per Tp: every gap / today / exact / scheduled
   python3 verify_sched.py --model mz --all-tp            every Tp bucket at its last position, from a random KV cache
 
 --model mz needs the venv with `tokenizers` (interface/.venv/bin/python).
@@ -20,14 +21,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 
-def load(model):
-    if model == "mz":
-        import mz_calib
-        from compiler_mz import MzCompiler, PITCH, WS_BASE
-        cfg, w, tok, gm = mz_calib.calibrated()
-        comp = MzCompiler(gm, cfg)
+def load(model, wide=False):
+    if model != "stories":
+        import mz_calib  # noqa: F401
+        from compiler_mz import WS_BASE
+        from compiler_mz_planar import build
+        cfg, w, tok, gm, comp = build("q12" if model.startswith("q12") else "minueza",
+                                      planar=model.endswith("planar"), wide=wide)
         ids = tok.chat("What is the capital of France?")
-        return comp, tok, ids, WS_BASE, comp.ws_rows * PITCH
+        return comp, tok, ids, WS_BASE, comp.ws_rows * comp.pitch
     import calib
     from compiler import Compiler, WS_BASE, WS_PITCH, WS_ROWS
     cfg, w, tok, gm = calib.calibrated()
@@ -37,26 +39,35 @@ def load(model):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", choices=["stories", "mz"], default="stories")
+    ap.add_argument("--model", choices=["stories", "mz", "mz-planar", "q12", "q12-planar"], default="stories")
+    ap.add_argument("--wide", action="store_true")
     ap.add_argument("--tokens", type=int, default=40)
     ap.add_argument("--granule", type=int, default=1)
     ap.add_argument("--in-order", action="store_true", help="exact barriers, original order (no reordering)")
     ap.add_argument("--negative", action="store_true")
     ap.add_argument("--all-tp", action="store_true")
+    ap.add_argument("--counts", action="store_true", help="barrier counts per Tp (no simulation)")
     a = ap.parse_args()
-    if a.model == "mz":
+    if a.model != "stories":
         import mz_calib  # noqa: F401  (first: the simulator's gpu_model)
     import numpy as np
     from compiler import pow2
     from simcard import SimCard, StaleRead
     import barrier_sched as B
     from run import Runner
-    comp, tok, ids, wsb, wsn = load(a.model)
+    comp, tok, ids, wsb, wsn = load(a.model, a.wide)
     sc = B.Scheduled(comp, granule=a.granule, reorder=not a.in_order)
     ref = Runner(SimCard(), comp, tok)
     chk = Runner(SimCard(cache_check=True, granule=a.granule), sc, tok)
     ref.load()
     chk.load()
+    if a.counts:
+        comp.load_uploads()
+        print(f"{a.model}: barriers per token (granule {a.granule})")
+        for Tp in [1 << i for i in range(int(np.log2(comp.cfg.seq_len)) + 1)]:
+            r = B.barrier_counts(comp, Tp, a.granule)
+            print(f"Tp {Tp:4d}: " + ", ".join(f"{k} {v}" for k, v in r.items()), flush=True)
+        return 0
     if a.negative:
         # drop every barrier but the leading one: the first dependent read must be caught
         Tp = 1
@@ -66,7 +77,7 @@ def main():
         if hasattr(comp, "token_uploads"):
             chk.card.upload(comp.token_uploads(ids[0]))
         try:
-            chk.card.run_all(lst, {"token": ids[0], "pos": 0})
+            chk.card.run_all(lst, {"token": ids[0], "pos": 0, "noise": 0})
         except StaleRead as e:
             print("detector fired as it must:", e)
             return 0

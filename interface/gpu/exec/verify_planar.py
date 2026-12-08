@@ -15,8 +15,7 @@ sys.path.insert(0, HERE)
 import mz_calib  # noqa: E402  (first)
 import numpy as np  # noqa: E402
 from compiler import pow2  # noqa: E402
-from compiler_mz import MzCompiler  # noqa: E402
-from compiler_mz_planar import PlanarMzCompiler  # noqa: E402
+from compiler_mz_planar import build  # noqa: E402
 from simcard import SimCard  # noqa: E402
 from run import Runner  # noqa: E402
 import barrier_sched as B  # noqa: E402
@@ -28,10 +27,12 @@ def main():
     ap.add_argument("--question", default="What is the capital of France?")
     ap.add_argument("--sched", action="store_true")
     ap.add_argument("--i8-direct", action="store_true", help="(needs SimCard i8_replicates)")
+    ap.add_argument("--net", default="minueza", choices=["minueza", "q12"])
+    ap.add_argument("--wide", action="store_true")
     a = ap.parse_args()
-    cfg, w, tok, gm = mz_calib.calibrated()
-    ref_c = MzCompiler(gm, cfg)
-    pl_c = PlanarMzCompiler(gm, cfg, i8_direct=a.i8_direct)
+    cfg, w, tok, gm, ref_c = build(a.net, planar=False, wide=a.wide)
+    _, _, _, _, pl_c = build(a.net, planar=True, wide=a.wide)
+    pl_c.i8_direct = a.i8_direct
     card = SimCard(cache_check=a.sched)
     card.i8_replicates = a.i8_direct
     ref = Runner(SimCard(), ref_c, tok)
@@ -51,15 +52,15 @@ def main():
         diff = []
         for nm in names:
             img = ref_c.v[nm]
-            nb = 4 * img.w if img.h == 1 else 4 * img.w
+            nb = 4 * img.w
             r_ = ref.card.read_bytes(img.off(), nb)
             p_ = pl.card.read_bytes(pl_c.v[nm].off(), nb)
             if not np.array_equal(r_, p_):
                 diff.append(nm)
         n1 = len(ref_c.compile(pow2(pos + 1))[0])
         n2 = len(pl_c.compile(pow2(pos + 1))[0])
-        px1 = sum(p.pixels({"token": 1, "pos": pos}) for p in ref_c.compile(pow2(pos + 1))[0])
-        px2 = sum(p.pixels({"token": 1, "pos": pos}) for p in pl_c.compile(pow2(pos + 1))[0])
+        px1 = sum(p.pixels({"token": 1, "pos": pos, "noise": 0}) for p in ref_c.compile(pow2(pos + 1))[0])
+        px2 = sum(p.pixels({"token": 1, "pos": pos, "noise": 0}) for p in pl_c.compile(pow2(pos + 1))[0])
         print(f"pos {pos:3d}: token {tr} planar {tp}  vectors differing {diff}  passes {n1} -> {n2}, "
               f"pixels {px1 / 1e6:.2f} M -> {px2 / 1e6:.2f} M  ({time.time() - t0:.1f} s)", flush=True)
         bad += (tr != tp) or bool(diff)

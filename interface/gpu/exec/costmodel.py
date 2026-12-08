@@ -19,10 +19,12 @@ Model, per pass:  t = c_cmd * dwords + bytes / BW (+ t_barrier per barrier)
   c_cmd  = 2.5 us / (dwords of one chain pass) -- the 8x8 pass is pure command overhead
 Per token (resident, pieced): + t_host0 (1.5 ms measured) + one link round trip for the token id + one host
 burst per patched dword (PiecedNv11Card writes each changed slot dword with its own fb_write) + the embedding row
-upload (plan D). The per-burst cost is NOT measured (t_burst, default 60 us); --fit solves it from the observed
-token times.
+upload (plan D). The per-burst cost is NOT measured; --observed solves it from an observed token time:
+stories260K 12.5 ms -> 154 us, Minueza 100 ms -> 156 us with partial-mask RMW on. Without RMW the two fits
+disagree (154 vs 391 us), so the defaults are 155 us and RMW on (card_bench.py --fill / --host measure both).
 
-  python3 costmodel.py --model stories|mz [--pos P] [--by name|kind] [--fit] [--bw GB/s] [--t-burst us]
+  python3 costmodel.py --model stories|mz|mz-planar|q12|q12-planar [--pos P] [--by name|kind] [--scheduled]
+                       [--fast-host] [--observed MS] [--table] [--bw GB/s] [--t-burst us] [--no-rmw-mask]
 """
 import argparse
 import os
@@ -55,7 +57,7 @@ def chain_pass_dwords():
 
 
 class Model:
-    def __init__(self, bw=None, c_cmd_us=None, barrier_us=1.0, rmw_mask=True, host0_ms=1.5, t_burst_us=60.0,
+    def __init__(self, bw=None, c_cmd_us=None, barrier_us=1.0, rmw_mask=True, host0_ms=1.5, t_burst_us=155.0,
                  t_rt_us=170.0, t_frame_us=1.0):
         self.bw = bw or 8 * MEAS["copy_px_per_s"]
         self.c_cmd_us = c_cmd_us if c_cmd_us is not None else MEAS["pass_us_small"] / chain_pass_dwords()
@@ -177,22 +179,22 @@ def _changed(comp, Tp, pos, pieced):
         for p in ps:
             if B.is_barrier(p):
                 continue
-            for _, data in em.methods(p, {"token": 1, "pos": pos}):
+            for _, data in em.methods(p, {"token": 1, "pos": pos, "noise": 0}):
                 for x in data:
                     if isinstance(x, SlotWord):
-                        a = x.resolve({"token": 1, "pos": pos})
-                        b = x.resolve({"token": 2, "pos": max(pos - 1, 0)})
+                        a = x.resolve({"token": 1, "pos": pos, "noise": 0})
+                        b = x.resolve({"token": 2, "pos": max(pos - 1, 0), "noise": 0})
                         n += a != b
     return n
 
 
-def load(model):
-    if model.startswith("mz"):
+def load(model, wide=False):
+    """stories | mz | mz-planar | q12 | q12-planar"""
+    if model != "stories":
         import mz_calib  # noqa: F401
-        from compiler_mz import MzCompiler
-        from compiler_mz_planar import PlanarMzCompiler
-        cfg, w, tok, gm = mz_calib.calibrated()
-        comp = (PlanarMzCompiler if model == "mz-planar" else MzCompiler)(gm, cfg)
+        from compiler_mz_planar import build
+        cfg, w, tok, gm, comp = build("q12" if model.startswith("q12") else "minueza",
+                                      planar=model.endswith("planar"), wide=wide)
     else:
         import calib
         from compiler import Compiler
@@ -207,7 +209,7 @@ def token_cost(comp, pos, model, scheduled=False, pieced=None, by="kind", show=T
     from compiler import pow2
     Tp = pow2(pos + 1)
     pieced = hasattr(comp, "pieces") if pieced is None else pieced
-    env = {"token": 1, "pos": pos}
+    env = {"token": 1, "pos": pos, "noise": 0}
     fp = B.Footprints([env])
     if scheduled:
         sc = B.Scheduled(comp)
@@ -268,11 +270,12 @@ def report(name, rows, npatch, m, up, fast, by="kind", top=25, observed_ms=None)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", choices=["stories", "mz", "mz-planar"], default="mz")
+    ap.add_argument("--model", choices=["stories", "mz", "mz-planar", "q12", "q12-planar"], default="mz")
+    ap.add_argument("--wide", action="store_true", help="Minueza in the 1600 x 1200 layout")
     ap.add_argument("--pos", type=int, default=None)
     ap.add_argument("--by", default="kind", choices=["kind", "name"])
     ap.add_argument("--bw", type=float, default=None, help="GB/s (default: from the copy chain)")
-    ap.add_argument("--t-burst", type=float, default=60.0, help="us per host burst (unmeasured)")
+    ap.add_argument("--t-burst", type=float, default=155.0, help="us per host burst (fitted, not measured)")
     ap.add_argument("--t-rt", type=float, default=170.0, help="us per link read round trip (unmeasured)")
     ap.add_argument("--no-rmw-mask", action="store_true")
     ap.add_argument("--scheduled", action="store_true")
@@ -281,10 +284,10 @@ def main():
     ap.add_argument("--table", action="store_true", help="all scenarios, one line each")
     ap.add_argument("--top", type=int, default=25)
     a = ap.parse_args()
-    if a.model.startswith("mz"):
+    if a.model != "stories":
         import mz_calib  # noqa: F401
-    comp = load(a.model)
-    pos = a.pos if a.pos is not None else (40 if a.model.startswith("mz") else 63)
+    comp = load(a.model, a.wide)
+    pos = a.pos if a.pos is not None else (40 if a.model != "stories" else 63)
     up = 1 if hasattr(comp, "token_uploads") else 0
     m = Model(bw=a.bw * 1e9 if a.bw else None, t_burst_us=a.t_burst, t_rt_us=a.t_rt, rmw_mask=not a.no_rmw_mask)
     rows, _, npatch = token_cost(comp, pos, m, a.scheduled)

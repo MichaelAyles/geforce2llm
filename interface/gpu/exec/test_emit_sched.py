@@ -18,12 +18,13 @@ sys.path.insert(0, HERE)
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", choices=["stories", "mz", "mz-planar"], default="stories")
+    ap.add_argument("--model", choices=["stories", "mz", "mz-planar", "q12", "q12-planar"], default="stories")
     ap.add_argument("--tokens", type=int, default=20)
     ap.add_argument("--fast", action="store_true", help="FastResidentCard / FastPiecedCard")
     ap.add_argument("--granule", type=int, default=1)
     a = ap.parse_args()
-    if a.model.startswith("mz"):
+    mz = a.model != "stories"
+    if mz:
         import mz_calib  # noqa: F401  (first)
     import numpy as np
     import passes  # noqa: F401  (puts gpu/ on the path for nv11)
@@ -41,13 +42,13 @@ def main():
                 self.card.barrier()
             return super().method(m, d)
 
-    if a.model.startswith("mz"):
-        from compiler_mz import MzCompiler, SEG_BASE, SEG_END, PITCH, WS_BASE
-        from compiler_mz_planar import PlanarMzCompiler
-        cfg, w, tok, gm = mz_calib.calibrated()
-        comp = (PlanarMzCompiler if a.model == "mz-planar" else MzCompiler)(gm, cfg)
+    if mz:
+        from compiler_mz import SEG_BASE, SEG_END, WS_BASE
+        from compiler_mz_planar import build
+        cfg, w, tok, gm, comp = build("q12" if a.model.startswith("q12") else "minueza",
+                                      planar=a.model.endswith("planar"))
         ids = tok.chat("What is the capital of France?")
-        nws = comp.ws_rows * PITCH
+        nws = comp.ws_rows * comp.pitch
     else:
         import calib
         from compiler import Compiler, WS_BASE, WS_PITCH, WS_ROWS
@@ -58,7 +59,7 @@ def main():
     sc = B.Scheduled(comp, granule=a.granule)
     ref = Runner(SimCard(), comp, tok)
     fake = CheckedFake(SimCard(cache_check=True, granule=a.granule))
-    if a.model.startswith("mz"):
+    if mz:
         cls = fastcard.FastPiecedCard if a.fast else PiecedNv11Card
         card = cls(fake, "none", seg_base=SEG_BASE, seg_end=SEG_END)
     else:
