@@ -12,6 +12,11 @@
     alpha test (output alpha against REF, before blending), A8R8G8B8 and B8 (stores the blue channel) targets.
     These were measured exact on the card (measure_more.py).
 Mux and the fog/primary/secondary registers are not modelled (raise).
+
+Texture cache (cache_check=True): the card serves texels written since the last barrier stale (measured), so every
+byte a pass or a host upload writes is "dirty" until a Barrier marker (barrier_sched.Barrier, anything with
+is_barrier) in the pass list; a texel or palette fetch that touches a dirty byte (or a dirty granule-byte block)
+raises StaleRead. Off by default: lists without explicit barriers rely on the Emitter's own insertion.
 """
 import numpy as np
 
@@ -48,6 +53,10 @@ def mapping(r, m):
     raise ValueError(m)
 
 
+class StaleRead(RuntimeError):
+    """a texture fetch of bytes written since the last barrier (the card would read them stale)"""
+
+
 def round_scale(s, scale):
     """gpusim.stage's single rounding: (sum * scale) / 255 to nearest, half up; clamp to +-1."""
     sn, sd = {0.5: (1, 2), 1: (1, 1), 2: (2, 1), 4: (4, 1)}[scale]
@@ -57,10 +66,45 @@ def round_scale(s, scale):
 
 
 class SimCard:
-    def __init__(self, vram_mb=32, strict=True):
+    def __init__(self, vram_mb=32, strict=True, cache_check=False, granule=1):
         self.vram = np.zeros(vram_mb << 20, np.uint8)
         self.strict = strict
-        self.stats = dict(passes=0, quads=0, pixels=0)
+        self.stats = dict(passes=0, quads=0, pixels=0, barriers=0)
+        self.cache_check, self.granule = cache_check, granule
+        self.dirty = np.zeros(((vram_mb << 20) + granule - 1) // granule, bool) if cache_check else None
+        self.dirty_list = []          # (who, granule index array) since the last barrier
+        self.cur_pass = None
+
+    # ---- texture cache model ----------------------------------------------------------------------------------
+    def barrier(self):
+        self.stats["barriers"] += 1
+        if self.cache_check:
+            for _, g in self.dirty_list:
+                self.dirty[g] = False
+            self.dirty_list = []
+
+    def _mark(self, addrs, who):
+        if self.cache_check:
+            g = np.unique(np.asarray(addrs, np.int64).ravel() // self.granule)
+            self.dirty[g] = True
+            self.dirty_list.append((who, g))
+
+    def _mark_range(self, off, n, who):
+        if n:
+            g = slice(off // self.granule, (off + n - 1) // self.granule + 1)
+            self.dirty[g] = True
+            self.dirty_list.append((who, g))
+
+    def _check(self, addrs, what):
+        if self.cache_check:
+            g = np.asarray(addrs, np.int64).ravel() // self.granule
+            bad = self.dirty[g]
+            if bad.any():
+                a = int(g[np.argmax(bad)])
+                who = [w for w, gg in self.dirty_list
+                       if (gg.start <= a < gg.stop if isinstance(gg, slice) else np.any(gg == a))]
+                raise StaleRead(f"pass {self.cur_pass!r} fetches {what} at {a * self.granule:#x} (granule "
+                                f"{self.granule}), written since the last barrier by {who[-3:]}")
 
     # ---- host access ----------------------------------------------------------------------------------------
     def upload(self, u):
@@ -69,10 +113,14 @@ class SimCard:
         for x in u:
             b = np.frombuffer(bytes(x.data), np.uint8)
             self.vram[x.offset:x.offset + len(b)] = b
+            if self.cache_check:
+                self._mark_range(x.offset, len(b), "upload " + x.name)
 
     def write_bytes(self, off, data):
         b = np.frombuffer(bytes(data), np.uint8)
         self.vram[off:off + len(b)] = b
+        if self.cache_check:
+            self._mark_range(off, len(b), "host write")
 
     def read_bytes(self, off, n):
         return self.vram[off:off + n].copy()
@@ -92,14 +140,28 @@ class SimCard:
             i, j = self._clamp(i, w, tex, "s"), self._clamp(j, h, tex, "t")
             idx = np.array([nv11.swizzle_offset(int(a), int(b), w, h) for a, b in zip(i, j)], np.int64) \
                 if h > 1 else i
+            self._check(off + idx, "INDEX8 texels")
             byte = self.vram[off + idx].astype(np.int64)
             pal = tex.palette
             addr = pal + 4 * byte
+            self._check(addr[:, None] + np.arange(4)[None, :], "palette entries")
             return np.stack([self.vram[addr + c] for c in range(4)], 1).astype(np.int64)
+        if tex.fmt == "I8_RECT":
+            # one byte a texel (measured, doom_probe t_i8rect: the byte arrives in blue). Whether it is also
+            # replicated into G, R and A is not measured: modelled as blue only (G = R = A = 0), or replicated
+            # with i8_replicates=True, so a programme that relies on the other channels fails in simulation.
+            i = self._clamp(np.floor(s).astype(np.int64), tex.w, tex, "s")
+            j = self._clamp(np.floor(t).astype(np.int64), tex.h, tex, "t")
+            addr = off + j * tex.pitch + i
+            self._check(addr, "I8 texels")
+            v = self.vram[addr].astype(np.int64)
+            z = v if getattr(self, "i8_replicates", False) else np.zeros_like(v)
+            return np.stack([v, z, z, z], 1)
         assert tex.fmt == "A8R8G8B8_RECT", tex.fmt
         i = self._clamp(np.floor(s).astype(np.int64), tex.w, tex, "s")
         j = self._clamp(np.floor(t).astype(np.int64), tex.h, tex, "t")
         addr = off + j * tex.pitch + 4 * i
+        self._check(addr[:, None] + np.arange(4)[None, :], "texels")
         return np.stack([self.vram[addr + c] for c in range(4)], 1).astype(np.int64)
 
     def _clamp(self, i, n, tex, axis):
@@ -233,6 +295,8 @@ class SimCard:
                     check_tex_pitch(tx.pitch, p.name)
         mask = val(p.mask, env)
         self.stats["passes"] += 1
+        self.cur_pass = p.name
+        wrote = []
         for q in p.quads:
             x0, y0, x1, y1 = (int(val(v, env)) for v in (q.x0, q.y0, q.x1, q.y1))
             assert 0 <= x0 < x1 <= tg.w and 0 <= y0 < y1 <= tg.h, (p.name, (x0, y0, x1, y1), tg)
@@ -281,12 +345,20 @@ class SimCard:
                 if mask & 1:
                     sel = addrs[keep, 0]
                     self.vram[sel] = res[keep, 0]
+                    wrote.append(sel)
             else:
                 for c in chans:
                     self.vram[addrs[keep, c]] = res[keep, c]
+                    wrote.append(addrs[keep, c])
+            if self.cache_check and wrote:          # per quad: a later quad of the same pass reading it is a hazard too
+                self._mark(np.concatenate(wrote), p.name)
+                wrote = []
             self.stats["quads"] += 1
             self.stats["pixels"] += n
 
     def run_all(self, passes, env=None):
         for p in passes:
+            if getattr(p, "is_barrier", False):
+                self.barrier()
+                continue
             self.run(p, env)
