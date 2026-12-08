@@ -23,6 +23,8 @@ The card is an MSI MS-8816 (a stock GeForce2 MX, NV11, 175 MHz core, 32 MB SDR).
 - **The screen:** the scanout points at the model's working set. Each tensor shows up as a rectangle of its real shape, and the capture page labels every region.
 - **Doom:** runs on the Teensy and draws through the GeForce's 3D engine.
 
+<p align="center"><img src="docs/doom.jpg" width="480" alt="Doom on the monitor, drawn by the GeForce2 MX's 3D engine at 70 fps, with the card on its carrier board in front"></p>
+
 The design doc with every number is [interface/gpu/LLM_ON_NV11.md](interface/gpu/LLM_ON_NV11.md). [interface/gpu/NV11_3D_BRINGUP.md](interface/gpu/NV11_3D_BRINGUP.md) covers the 3D bring-up. [interface/gpu/JUMP_TRICK.md](interface/gpu/JUMP_TRICK.md) covers data-dependent branching: the card renders a pixel that is itself a JUMP command, and then executes it.
 
 ## How it fits together
