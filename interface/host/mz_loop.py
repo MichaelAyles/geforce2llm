@@ -64,6 +64,8 @@ def main():
     ap.add_argument("--barrier", default="rebind+ref")
     ap.add_argument("--server", default="http://127.0.0.1:8090")
     ap.add_argument("--no-scanout", action="store_true")
+    ap.add_argument("--no-calibrate", action="store_true", help="don't measure the capture map (calibrate_map.py) "
+                    "after the mode set")
     ap.add_argument("--sim", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--once", action="store_true", help="each question once, then exit")
@@ -110,11 +112,21 @@ def main():
         gpu.init_3d()
         card = PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=comp.seg_end)
         runner = Runner(card, comp, tok, key_by_tp=True)
-        nbytes, dt = runner.load()
         if not a.no_scanout:
             scanout.palette(agp, "diverging")
             scanout.set_pitch(agp, comp.pitch)
             scanout.set_start(agp, 0)
+            if not a.no_calibrate:
+                # a test pattern where the working set goes (the load overwrites it), measured in the capture,
+                # so the overlay follows the converter's horizontal re-lock after every mode set or power cycle
+                import calibrate_map
+                w, h = (1600, min(1200, comp.ws_rows)) if comp.width >= 1600 else (640, 480)
+                try:
+                    _, rep = calibrate_map.calibrate(agp, w, h, comp.pitch, 0, a.server)
+                    print("capture " + rep, flush=True)
+                except Exception as e:          # no capture server, no signal: the overlay keeps its old map
+                    print(f"(capture map not measured: {e})", file=sys.stderr)
+        nbytes, dt = runner.load()
         return runner, nbytes, dt
 
     vbe = ("4145" if comp.width >= 1600 else None) if a.vbe == "auto" else (None if a.vbe == "none" else a.vbe)

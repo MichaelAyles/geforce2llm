@@ -22,6 +22,8 @@ grab) and nothing else has to open the device. grab.py uses this server when it 
                          {model, screen: {w, h}, regions: [{name, addr, x, y, w, h, descr, group}]}; kept in
                          ~/.cache/geforce2llm/layout.json across restarts
   GET /layout            that map, plus "video": where the screen lands in the capture frame
+  POST /map              JSON {"map": [ax, bx, ay, by]}: screen -> capture pixels, measured by calibrate_map.py (mz_loop
+                         runs it after every mode set); kept in ~/.cache/geforce2llm/map.json across restarts
 
 Memory map overlay ("memory map" on the page): the layout's regions drawn over the video as outlined boxes with
 labels and a hover tooltip (name, VRAM address, description). Screen pixels map to capture pixels by
@@ -52,6 +54,7 @@ import grab  # noqa: E402
 
 KEY_IDLE_S = 20
 LAYOUT_FILE = Path.home() / ".cache" / "geforce2llm" / "layout.json"
+MAP_FILE = Path.home() / ".cache" / "geforce2llm" / "map.json"
 
 
 class Keys:
@@ -400,6 +403,22 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self.send(200, "text/plain", f"{len(lay['regions'])} regions\n".encode())
+        if u.path == "/map":
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                m = [float(v) for v in json.loads(self.rfile.read(n))["map"]]
+                assert len(m) == 4 and m[0] > 0 and m[2] > 0
+            except (ValueError, KeyError, TypeError, AssertionError):
+                return self.send(400, "text/plain", b'JSON body: {"map": [ax, bx, ay, by]}\n')
+            Handler.vmap = m
+            if Handler.layout:
+                Handler.layout["stamp"] = time.time()      # the page redraws the overlay with the new map
+            try:
+                MAP_FILE.parent.mkdir(parents=True, exist_ok=True)
+                MAP_FILE.write_text(json.dumps(m))
+            except OSError:
+                pass
+            return self.send(200, "text/plain", f"map {m}\n".encode())
         if u.path == "/mode" and q.get("m") in ("doom", "chat"):
             Handler.mode = q["m"]
             return self.send(200, "text/plain", f"{Handler.mode}\n".encode())
@@ -498,10 +517,17 @@ def main():
     ap.add_argument("--device")
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--fps", type=int, default=30)
-    ap.add_argument("--map", default="1.2271,0.2,0.8996,0.4",
-                    help="screen -> capture pixels: ax,bx,ay,by (capture_x = ax x + bx, capture_y = ay y + by)")
+    ap.add_argument("--map", default=None,
+                    help="screen -> capture pixels: ax,bx,ay,by (capture_x = ax x + bx, capture_y = ay y + by); "
+                         "default: the last map POSTed to /map (calibrate_map.py), else 1.2271,0.2,0.8996,0.4")
     a = ap.parse_args()
-    Handler.vmap = [float(v) for v in a.map.split(",")]
+    if a.map:
+        Handler.vmap = [float(v) for v in a.map.split(",")]
+    else:
+        try:
+            Handler.vmap = [float(v) for v in json.loads(MAP_FILE.read_text())]
+        except (OSError, ValueError):
+            pass
     try:
         Handler.layout = json.loads(LAYOUT_FILE.read_text())
     except (OSError, ValueError):
