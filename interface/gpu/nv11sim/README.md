@@ -92,7 +92,7 @@ Texture hazards in `emulate` mode are recorded but still return fresh data: what
 
 | workload | time |
 |---|---|
-| Minueza-32M `run_mz --card --check` (about 2500 passes and 4300 draws a token) | 7.1 s per token, of which SimCard's own lockstep evaluation is about 5 s |
+| Minueza-32M (about 2500 passes and 4300 draws a token) | `run_mz --card --check`: 7.1 s per token (SimCard's own lockstep evaluation included); `run_mz --card` alone: 8–9 s per token. Why the run without the check is slower was not tracked down (profile pending). |
 | stories260K, 6 tokens | about 25 s |
 | measure.py | 2 s |
 | measure_more.py | 17 s |
