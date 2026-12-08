@@ -14,7 +14,9 @@ grab) and nothing else has to open the device. grab.py uses this server when it 
   /record?seconds=5&out=/path/clip.mp4   record from now, H.264; answers when the file is written
   /status                JSON: device, frames, fps, viewers, keys
   /chat/stream           server-sent events: the chat feed the page shows under the video
-  POST /chat/event       JSON {"type": "q"|"tok"|"end"|"info", "text": ...} from the model runner
+  POST /chat/event       JSON {"type": "q"|"tok"|"end"|"info", "text": ...} from the model runner; {"type": "cur",
+                         "pos", "id", "piece", "rects": [[x, y, w, h, kind]]}: the token cursor (mz_loop), drawn
+                         in yellow over the video: what this position writes in the K/V caches, the chosen logit
   /key?d=CODE / ?u=CODE  a Doom key pressed / released (the page sends these): to the Teensy's Doom firmware
   POST /mode?m=doom|chat what the panel under the video shows: Doom's controls, or the chat feed. A chat question
                          (POST /chat/event type q) switches back to chat; ticking "keys to Doom" switches to doom
@@ -121,6 +123,10 @@ PAGE = b"""<!DOCTYPE html>
 html,body{margin:0;height:100%;background:#111;color:#bbb;font:13px system-ui,sans-serif}
 #v,#ov{position:absolute;left:0;right:0;top:0;width:100%;height:calc(64% - 12px);object-fit:contain}
 #ov{pointer-events:none;display:none;overflow:hidden} body.map #ov{display:block}
+#cu{position:absolute;left:0;right:0;top:0;width:100%;height:calc(64% - 12px);pointer-events:none;overflow:hidden}
+#cu .t{fill:#fff;opacity:.9} #cu .o{fill:none;stroke:#fff;stroke-opacity:.35;stroke-width:1}
+#cu .ring{fill:none;stroke:#fff;stroke-width:2}
+#cu text{font:20px ui-monospace,monospace;fill:#eee;paint-order:stroke;stroke:#000;stroke-width:3px}
 #ov rect{fill:transparent;stroke-width:1.5;pointer-events:all;cursor:crosshair}
 #ov rect:hover{fill:rgba(255,255,255,.18);stroke-width:3}
 #ov text{font:13px ui-monospace,monospace;paint-order:stroke;stroke:#000;stroke-width:3px;pointer-events:none}
@@ -149,6 +155,7 @@ body.keys #v{outline:2px solid #4a8;outline-offset:-2px}
 </style></head><body>
 <img id="v" src="/stream" alt="capture">
 <svg id="ov" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+<svg id="cu" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
 <div id="tip"></div>
 <div id="c"><div class="i">chat: answers appear here as the card produces them, token by token</div></div>
 <div id="d"><h3>Doom on the GeForce2 MX <small>the 3D engine draws every wall, floor and sprite</small></h3>
@@ -228,6 +235,7 @@ function line(cls, text) {
   return d;
 }
 function chatEvent(e) {
+  if (e.type === 'cur') return cursor(e);
   const near = cbox.scrollHeight - cbox.scrollTop - cbox.clientHeight < 60;
   if (e.type === 'q') document.body.classList.remove('doom');
   if (e.type === 'q') { if (live) live.classList.remove('live'); line('q', e.text); live = line('a live', ''); }
@@ -279,6 +287,36 @@ async function loadLayout() {
   if (L.model) { const t = el('text', {x: bx + 6, y: by + ay * L.screen.h - 8, fill: '#aaa'});
                  t.textContent = L.model + ': working set, live'; ov.appendChild(t); }
 }
+// token cursor: the rectangles this position writes (K/V caches) and the chosen token's logit, in screen pixels
+const cu = document.getElementById('cu');
+let vmap = null;
+async function loadMap() { try { vmap = (await (await fetch('/layout')).json()).video.map; } catch (e) {} }
+loadMap(); setInterval(loadMap, 5000);
+function cursor(e) {
+  // quiet marks: a white tick outside each cache at this position's column (V) or row (K), a faint outline over
+  // it, and a ring on the chosen token's logit with a label
+  if (!vmap) return;
+  const [ax, bx, ay, by] = vmap;
+  cu.replaceChildren();
+  let lab = null;
+  for (const [x, y, w, h, kind] of e.rects) {
+    const X = ax * x + bx, Y = ay * y + by;
+    const W = Math.min(Math.max(ax * w, 1), 1920 - X), H = Math.min(Math.max(ay * h, 1), 1080 - Y);
+    if (kind === 'logit') {
+      cu.appendChild(el('circle', {cx: X + W / 2, cy: Y + H / 2, r: 9, class: 'ring'}));
+      lab = [X + W / 2 + 14, Y + 7];
+    } else if (kind === 'v') {            // tick above the column, outline down it
+      cu.appendChild(el('path', {d: `M${X + W / 2 - 5} ${Y - 9} h10 l-5 7 z`, class: 't'}));
+      cu.appendChild(el('rect', {x: X - 1, y: Y, width: W + 2, height: H, class: 'o'}));
+    } else if (kind === 'k') {            // tick left of the row, outline along it
+      cu.appendChild(el('path', {d: `M${Math.max(X - 9, 0)} ${Y + H / 2 - 5} v10 l7 -5 z`, class: 't'}));
+      cu.appendChild(el('rect', {x: X, y: Y - 1, width: W, height: H + 2, class: 'o'}));
+    }
+  }
+  if (lab) { const t = el('text', {x: lab[0], y: lab[1]});
+             t.textContent = `pos ${e.pos}: ${JSON.stringify(e.piece)}`; cu.appendChild(t); }
+}
+
 mc.onchange = () => { document.body.classList.toggle('map', mc.checked); if (mc.checked) loadLayout(); mc.blur(); };
 setInterval(() => { if (mc.checked) loadLayout(); }, 5000);
 </script></body></html>"""
@@ -344,6 +382,8 @@ class Chat:
 
     def add(self, ev):
         with self.cv:
+            if ev.get("type") == "cur":     # token cursor: one per step; only the newest is worth replaying
+                self.events = [(k, e) for k, e in self.events if not e.startswith(b'{"type": "cur"')]
             self.events.append((self.next, json.dumps(ev).encode()))
             self.next += 1
             self.events = self.events[-500:]

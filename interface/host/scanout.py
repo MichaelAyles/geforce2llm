@@ -56,7 +56,10 @@ def palette(card, kind):
             r = g = b = i >> 2
         else:
             d = i - 128                                       # signed value of an S8 byte
-            m = min(63, abs(d) >> 1)
+            if kind == "sqrt":                                # small values visible: |d| 1 -> 6, 8 -> 16, 32 -> 32
+                m = min(63, int(round(63 * (abs(d) / 128) ** 0.5)))
+            else:
+                m = min(63, abs(d) >> 1)
             r, g, b = (m, m // 3, 0) if d > 0 else (0, m // 3, m)
         for c in (r, g, b):
             card.queue_write(0x3, 0x3C9, c << 8, 0xD)          # IO write, byte lane 1

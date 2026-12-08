@@ -49,12 +49,32 @@ def post_layout(server, comp, label, cfg):
     import urllib.request
     lay = comp.layout_map((1600, min(1200, comp.ws_rows)) if comp.width >= 1600 else (640, 480))
     lay["model"] = f"{label} ({cfg.dim} wide, {cfg.n_layers} layers, ctx {cfg.seq_len})"
+    post_layout.last = lay
     req = urllib.request.Request(server + "/layout", data=json.dumps(lay).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
     try:
         urllib.request.urlopen(req, timeout=5).read()
     except OSError as e:
         print(f"(layout not posted: {e})", file=sys.stderr)
+
+
+def cursor_rects(lay, pos, tid):
+    """screen rectangles [x, y, w, h, kind] that this position writes / this token id reads, for the capture page's
+    token cursor: each layer's V cache column (position -> column), K cache row (position / 4 -> row) and the
+    chosen token's byte in the logits tiles ("ids a..b")"""
+    import re
+    out, sw = [], lay["screen"]["w"]
+    for r in lay["regions"]:
+        n, d = r["name"], r["descr"]
+        if re.fullmatch(r"L\d+ V cache", n) and "position -> column" in d and pos < r["w"]:
+            out.append([r["x"] + pos, r["y"], 1, r["h"], "v"])
+        elif re.fullmatch(r"L\d+ K cache", n) and "position / 4 -> row" in d and pos // 4 < r["h"]:
+            out.append([r["x"], r["y"] + pos // 4, r["w"], 1, "k"])
+        elif tid is not None and n.startswith("logits tile"):
+            m = re.search(r"ids (\d+)\.\.(\d+)", d)
+            if m and int(m[1]) <= tid <= int(m[2]) and r["x"] + tid - int(m[1]) < sw:
+                out.append([r["x"] + tid - int(m[1]), r["y"], 1, r["h"], "logit"])
+    return out
 
 
 def main():
@@ -64,6 +84,10 @@ def main():
     ap.add_argument("--barrier", default="rebind+ref")
     ap.add_argument("--server", default="http://127.0.0.1:8090")
     ap.add_argument("--no-scanout", action="store_true")
+    ap.add_argument("--palette", default="sqrt", choices=["sqrt", "diverging"],
+                    help="sqrt: |value| on a square-root scale, so small activations show (default); diverging: linear")
+    ap.add_argument("--no-cursor", action="store_true", help="don't post the token cursor (the K/V cache column "
+                    "and row of each position, the logit of each chosen token) to the capture page")
     ap.add_argument("--no-calibrate", action="store_true", help="don't measure the capture map (calibrate_map.py) "
                     "after the mode set")
     ap.add_argument("--sim", action="store_true")
@@ -113,7 +137,7 @@ def main():
         card = PiecedNv11Card(gpu, a.barrier, seg_base=SEG_BASE, seg_end=comp.seg_end)
         runner = Runner(card, comp, tok, key_by_tp=True)
         if not a.no_scanout:
-            scanout.palette(agp, "diverging")
+            scanout.palette(agp, a.palette)
             scanout.set_pitch(agp, comp.pitch)
             scanout.set_start(agp, 0)
             if not a.no_calibrate:
@@ -174,6 +198,9 @@ def main():
                 for pos in range(min(len(ids) + a.max, cfg.seq_len) - 1):
                     ex = {"noise": int(rng.integers(comp.noise_k))}
                     t = runner.step(out[pos], pos, ex)
+                    if not a.no_cursor and getattr(post_layout, "last", None):
+                        post(a.server, {"type": "cur", "pos": pos, "id": int(t), "piece": tok.decode([t]),
+                                        "rects": cursor_rects(post_layout.last, pos, int(t))})
                     if ref:
                         ts = ref.step(out[pos], pos, ex)
                         print(f"pos {pos}: card {t} sim {ts}", flush=True)
