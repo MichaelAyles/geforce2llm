@@ -758,6 +758,7 @@ COLD void gpu_resume(void)
     dg_video_tex_base = BAR1 + OVL;
     dg_video_mode = DG_VIDEO_TEXTURE;
     dg_video_invalidate();
+    back = 1;                               // gpu_shutdown left FB0 on screen: draw FB1 first
     dg_gpu_active = 1;
 }
 
