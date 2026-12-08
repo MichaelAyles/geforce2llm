@@ -104,4 +104,9 @@ The bring-up order, including how to mask the card's finger stems before solderi
 
 ## Licence
 
-MIT (see [LICENSE](LICENSE)). The exceptions are the Doom port in `interface/teensy/src/doom/`, which is GPL-2.0 because it's built on doomgeneric, and the vendored x86emu, which keeps its X.Org licence.
+MIT (see [LICENSE](LICENSE)), with two exceptions:
+
+- `interface/teensy/src/doom/` is GPL-2.0. `core/` is doomgeneric (GPL-2.0, see `core/LICENSE`), and the Teensy port and GPU renderer around it are derived from it, so they are GPL-2.0 too.
+- `interface/teensy/src/post/x86emu/` is the X.Org x86emu, under its own permissive licence (see `x86emu/LICENSE`).
+
+Any other third-party file keeps the licence stated in it. Doom's WAD files aren't included.

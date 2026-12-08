@@ -20,15 +20,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----------------------------------------------------------------------------
-
-Exceptions. These parts are not under the MIT licence above:
-
-- interface/teensy/src/doom/: GPL-2.0. core/ is doomgeneric (GPL-2.0, see
-  core/LICENSE), and the Teensy port and GPU renderer around it are derived
-  from it, so they are GPL-2.0 too.
-- interface/teensy/src/post/x86emu/: the X.Org x86emu, under its own
-  permissive licence (see x86emu/LICENSE).
-
-Any other third-party file keeps the licence stated in it. Doom's WAD files
-are not included.
