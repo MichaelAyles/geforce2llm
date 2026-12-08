@@ -16,6 +16,8 @@ grab) and nothing else has to open the device. grab.py uses this server when it 
   /chat/stream           server-sent events: the chat feed the page shows under the video
   POST /chat/event       JSON {"type": "q"|"tok"|"end"|"info", "text": ...} from the model runner
   /key?d=CODE / ?u=CODE  a Doom key pressed / released (the page sends these): to the Teensy's Doom firmware
+  POST /mode?m=doom|chat what the panel under the video shows: Doom's controls, or the chat feed. A chat question
+                         (POST /chat/event type q) switches back to chat; ticking "keys to Doom" switches to doom
   POST /layout           JSON layout map of the scanout window from the model runner (compiler_mz.layout_map):
                          {model, screen: {w, h}, regions: [{name, addr, x, y, w, h, descr, group}]}; kept in
                          ~/.cache/geforce2llm/layout.json across restarts
@@ -127,6 +129,16 @@ html,body{margin:0;height:100%;background:#111;color:#bbb;font:13px system-ui,sa
 #c .q{color:#8ab4f8;margin-top:10px} #c .q:before{content:"> "}
 #c .a{color:#e8e8e8;white-space:pre-wrap} #c .a.live:after{content:"\2588";color:#4a8;animation:b 1s steps(1) infinite}
 #c .i{color:#777;font-size:12px} @keyframes b{50%{opacity:0}}
+#d{position:absolute;left:0;right:0;top:64%;bottom:24px;overflow-y:auto;padding:10px 18px;background:#151515;
+   border-top:1px solid #2a2a2a;font:15px ui-monospace,monospace;color:#ddd;display:none}
+body.doom #d{display:block} body.doom #c{display:none}
+#d h3{margin:0 0 8px;font:600 15px system-ui,sans-serif;color:#eee} #d h3 small{color:#888;font-weight:400}
+#d .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 28px}
+#d .r{display:flex;gap:10px;align-items:baseline}
+#d kbd{display:inline-block;min-width:22px;padding:1px 6px;border:1px solid #555;border-bottom-width:3px;
+       border-radius:4px;background:#222;color:#fff;font:13px ui-monospace,monospace;text-align:center}
+#d .n{color:#aaa} #d .hint{margin-top:10px;color:#777;font-size:12px}
+body.keys #d h3:after{content:" \2014 keys go to Doom";color:#4a8;font-weight:400}
 #s{position:absolute;left:0;right:0;bottom:0;height:24px;line-height:24px;padding:0 10px;background:#1b1b1b}
 a{color:#8ab4f8}
 #k{position:absolute;right:10px;bottom:0;height:24px;line-height:24px;user-select:none}
@@ -136,6 +148,25 @@ body.keys #v{outline:2px solid #4a8;outline-offset:-2px}
 <svg id="ov" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
 <div id="tip"></div>
 <div id="c"><div class="i">chat: answers appear here as the card produces them, token by token</div></div>
+<div id="d"><h3>Doom on the GeForce2 MX <small>the 3D engine draws every wall, floor and sprite</small></h3>
+<div class="g">
+<div class="r"><span><kbd>&uarr;</kbd> <kbd>&darr;</kbd></span><span class="n">move forward / back</span></div>
+<div class="r"><span><kbd>&larr;</kbd> <kbd>&rarr;</kbd></span><span class="n">turn</span></div>
+<div class="r"><span><kbd>Alt</kbd> + <kbd>&larr;</kbd><kbd>&rarr;</kbd></span><span class="n">strafe</span></div>
+<div class="r"><span><kbd>,</kbd> <kbd>.</kbd></span><span class="n">strafe left / right</span></div>
+<div class="r"><span><kbd>Ctrl</kbd></span><span class="n">fire</span></div>
+<div class="r"><span><kbd>Space</kbd></span><span class="n">use / open doors</span></div>
+<div class="r"><span><kbd>Shift</kbd></span><span class="n">run</span></div>
+<div class="r"><span><kbd>1</kbd>&ndash;<kbd>7</kbd></span><span class="n">weapons</span></div>
+<div class="r"><span><kbd>Tab</kbd></span><span class="n">automap</span></div>
+<div class="r"><span><kbd>Esc</kbd></span><span class="n">menu</span></div>
+<div class="r"><span><kbd>Enter</kbd></span><span class="n">select</span></div>
+<div class="r"><span><kbd>Y</kbd> <kbd>N</kbd></span><span class="n">answer prompts</span></div>
+<div class="r"><span><kbd>-</kbd> <kbd>=</kbd></span><span class="n">view size</span></div>
+<div class="r"><span><kbd>F1</kbd>&ndash;<kbd>F12</kbd></span><span class="n">help, save, load, ...</span></div>
+</div>
+<div class="hint">Click the video (or tick "keys to Doom") to play from this page; untick it to give the keyboard back.
+New game: Esc, Enter, Enter, Enter.</div></div>
 <div id="s">connecting...</div>
 <label id="m"><input type="checkbox" id="mc"> memory map</label>
 <label id="k"><input type="checkbox" id="kc"> keys to Doom</label>
@@ -145,9 +176,11 @@ v.onerror = () => setTimeout(() => { v.src = '/stream?' + Date.now(); }, 1000);
 async function tick() {
   try {
     const r = await (await fetch('/status')).json();
+    document.body.classList.toggle('doom', r.mode === 'doom');
     s.innerHTML = `${r.device} &middot; ${r.size} &middot; ${r.fps.toFixed(1)} fps &middot; frame ${r.frames}` +
       (r.recording ? ' &middot; <b style="color:#f66">recording</b>' : '') +
       (r.keys ? ` &middot; Teensy ${r.keys}` : '') +
+      (r.mode ? ` &middot; ${r.mode}` : '') +
       ` &middot; <a href="/frame.png" target="_blank">snapshot</a>`;
   } catch (e) { s.textContent = 'server not answering'; }
 }
@@ -165,7 +198,10 @@ const kc = document.getElementById('kc'), held = new Set();
 function on() { return kc.checked; }
 function key(down, code) { fetch((down ? '/key?d=' : '/key?u=') + code, {method: 'POST', keepalive: true}); }
 function releaseAll() { for (const c of held) key(false, c); held.clear(); }
-kc.onchange = () => { document.body.classList.toggle('keys', on()); if (!on()) releaseAll(); kc.blur(); };
+kc.onchange = () => {
+  document.body.classList.toggle('keys', on()); if (!on()) releaseAll(); kc.blur();
+  if (on()) { document.body.classList.add('doom'); fetch('/mode?m=doom', {method: 'POST'}); }
+};
 v.onclick = () => { kc.checked = true; kc.onchange(); };
 document.addEventListener('keydown', e => {
   if (!on() || !(e.code in DK)) return;
@@ -190,6 +226,7 @@ function line(cls, text) {
 }
 function chatEvent(e) {
   const near = cbox.scrollHeight - cbox.scrollTop - cbox.clientHeight < 60;
+  if (e.type === 'q') document.body.classList.remove('doom');
   if (e.type === 'q') { if (live) live.classList.remove('live'); line('q', e.text); live = line('a live', ''); }
   else if (e.type === 'tok') { if (!live) live = line('a live', ''); live.textContent += e.text; }
   else if (e.type === 'end') { if (live) { live.classList.remove('live'); if (e.text) line('i', e.text); } live = null; }
@@ -321,6 +358,7 @@ class Handler(BaseHTTPRequestHandler):
     chat = None
     viewers = 0
     layout = None
+    mode = "chat"
     vmap = [1.2271, 0.2, 0.8996, 0.4]
 
     def log_message(self, *a):
@@ -344,6 +382,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 return self.send(400, "text/plain", b"JSON body: {type: q|tok|end|info, text}\n")
             Handler.chat.add(ev)
+            if ev.get("type") == "q":
+                Handler.mode = "chat"
             return self.send(200, "text/plain", b"ok\n")
         if u.path == "/layout":
             n = int(self.headers.get("Content-Length", 0))
@@ -360,6 +400,9 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self.send(200, "text/plain", f"{len(lay['regions'])} regions\n".encode())
+        if u.path == "/mode" and q.get("m") in ("doom", "chat"):
+            Handler.mode = q["m"]
+            return self.send(200, "text/plain", f"{Handler.mode}\n".encode())
         if u.path == "/key" and ("d" in q or "u" in q):
             ok = Handler.keys.send("d" in q, int(q.get("d", q.get("u"))))
             return self.send(200 if ok else 503, "text/plain", b"ok\n" if ok else b"no Teensy\n")
@@ -380,7 +423,8 @@ class Handler(BaseHTTPRequestHandler):
             fps = (len(c.times) - 1) / (c.times[-1] - c.times[0]) if len(c.times) > 1 else 0.0
             return self.send(200, "application/json", json.dumps(dict(
                 device=getattr(c, "cur_dev", None), size=c.size, frames=c.n, fps=fps,
-                viewers=Handler.viewers, recording=bool(c.recorders), keys=Handler.keys.stat)).encode())
+                viewers=Handler.viewers, recording=bool(c.recorders), keys=Handler.keys.stat,
+                mode=Handler.mode)).encode())
         if u.path == "/chat/stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
