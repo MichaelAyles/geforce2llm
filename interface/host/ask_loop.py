@@ -100,7 +100,7 @@ def main():
     ap.add_argument("--model", default="minueza")
     ap.add_argument("--max", type=int, default=80)
     ap.add_argument("--pause", type=float, default=4)
-    ap.add_argument("--server", default="http://127.0.0.1:8090")
+    ap.add_argument("--server", default=os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090"))
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args()
     label = {"float": "host float32 reference", "sim": "NV11 simulator (host)", "card": "GeForce2 MX"}[a.backend]

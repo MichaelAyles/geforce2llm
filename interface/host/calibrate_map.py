@@ -14,6 +14,7 @@ before the model load overwrites the pattern. Standalone, it needs the bridge fi
 mode to measure (it sets the palette, pitch and start, not the mode).
 """
 import argparse
+import os
 import io
 import json
 import sys
@@ -114,11 +115,12 @@ def post_map(server, m):
     urllib.request.urlopen(req, timeout=5).read()
 
 
-def calibrate(agp, w, h, pitch, start=0, server="http://127.0.0.1:8090", timeout=15.0, post=True):
+def calibrate(agp, w, h, pitch, start=0, server=None, timeout=15.0, post=True):
     """draw the pattern, measure it in the capture, post the map; -> (map, report). The caller has set the mode,
     palette (diverging), pitch and start. Right after a mode set the converter shows black or blue for 5+ s while
     it re-locks, so frames are tried until the pattern is found or timeout s pass (then the last error is raised,
     and the last frame is kept in ~/.cache/geforce2llm/calibrate_fail.png)."""
+    server = server or os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090")
     draw(agp, w, h, pitch, start)
     t0, err, img = time.time(), None, None
     while time.time() - t0 < timeout:
@@ -147,7 +149,7 @@ def main():
     ap.add_argument("--h", type=int, default=1200)
     ap.add_argument("--pitch", type=int, default=None, help="default: --w")
     ap.add_argument("--start", type=int, default=0)
-    ap.add_argument("--server", default="http://127.0.0.1:8090")
+    ap.add_argument("--server", default=os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090"))
     ap.add_argument("--dry", action="store_true", help="measure and print, don't post the map")
     a = ap.parse_args()
     import scanout

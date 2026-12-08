@@ -11,6 +11,7 @@ The card's VGA output reaches the capture card's HDMI input through a VGA-to-HDM
 means no signal, or a grab taken before the capture card re-locked (see --warmup).
 """
 import argparse
+import os
 import glob
 import subprocess
 import sys
@@ -29,7 +30,7 @@ def find_device():
     return None
 
 
-SERVER = "http://127.0.0.1:8090"
+SERVER = os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090")   # capture_server.py; GF2_CAPTURE elsewhere (the Precision: :8097)
 
 
 def from_server(out, video=None):

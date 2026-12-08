@@ -41,6 +41,7 @@ key and let go after 20 s without one, so teensy.py and friends can use it in be
 Listens on 127.0.0.1 only. If the card goes away, ffmpeg is restarted every 2 s until it comes back.
 """
 import argparse
+import os
 import io
 import json
 import subprocess
@@ -553,7 +554,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8090)
+    ap.add_argument("--port", type=int, default=urlparse(os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090")).port or 8090,
+                    help="default: the port of $GF2_CAPTURE, else 8090")
     ap.add_argument("--device")
     ap.add_argument("--size", default="1920x1080")
     ap.add_argument("--fps", type=int, default=30)

@@ -749,7 +749,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8095, help="public listener (the tunnel's ingress)")
     ap.add_argument("--private-port", type=int, default=8096, help="loop / OBS / admin listener, never tunnelled")
-    ap.add_argument("--upstream", default="http://127.0.0.1:8090", help="capture_server.py")
+    ap.add_argument("--upstream", default=os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090"), help="capture_server.py (env GF2_CAPTURE)")
     ap.add_argument("--width", type=int, default=960, help="public frame width (the capture is 1920x1080)")
     ap.add_argument("--quality", type=int, default=72)
     ap.add_argument("--fps", type=float, default=2, help="how often a new public frame is taken from upstream")

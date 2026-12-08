@@ -29,6 +29,7 @@ visible. q28: the same mode, CRTC pitch 2048 (its 512-pixel K cache rows): the l
   --check   card and SimCard in lockstep on the first question; stops at the first differing token id
 """
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -82,7 +83,7 @@ def main():
     ap.add_argument("--max", type=int, default=80)
     ap.add_argument("--pause", type=float, default=3)
     ap.add_argument("--barrier", default="rebind+ref")
-    ap.add_argument("--server", default="http://127.0.0.1:8090")
+    ap.add_argument("--server", default=os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090"))
     ap.add_argument("--no-scanout", action="store_true")
     ap.add_argument("--palette", default="sqrt", choices=["sqrt", "diverging"],
                     help="sqrt: |value| on a square-root scale, so small activations show (default); diverging: linear")

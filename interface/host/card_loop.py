@@ -12,6 +12,7 @@ A card fault (pushbuffer or PGRAPH error) is posted to the page, then the engine
 reloaded, and the loop goes on with the next prompt.
 """
 import argparse
+import os
 import itertools
 import json
 import sys
@@ -46,7 +47,7 @@ def main():
     ap.add_argument("--tokens", type=int, default=120)
     ap.add_argument("--pause", type=float, default=3)
     ap.add_argument("--barrier", default="rebind+ref")
-    ap.add_argument("--server", default="http://127.0.0.1:8090")
+    ap.add_argument("--server", default=os.environ.get("GF2_CAPTURE", "http://127.0.0.1:8090"))
     ap.add_argument("--no-scanout", action="store_true")
     ap.add_argument("--stream", action="store_true", help="send every token's ~58k command dwords over the link "
                     "(5 tok/s) instead of keeping each command stream resident in VRAM and patching ~72 (60 tok/s)")
