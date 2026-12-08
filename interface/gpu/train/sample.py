@@ -31,6 +31,7 @@ def main():
     ap.add_argument("--bin", default="")
     ap.add_argument("--n", type=int, default=len(QUESTIONS))
     ap.add_argument("--batches", type=int, default=40)
+    ap.add_argument("--sft-names", default="sft", help="comma-separated chat validation sets (NAME_val.bin)")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     ck = torch.load(a.ckpt, map_location="cpu")
@@ -47,8 +48,10 @@ def main():
         rng = np.random.default_rng(0)
         res = {}
         with torch.no_grad():
-            for k, src in {"ts": [(Stream("pre_val_ts.bin"), 1)], "wiki": [(Stream("pre_val_wiki.bin"), 1)],
-                           "sft": [(Stream("sft_val.bin", "sft_val_mask.bin"), 1)]}.items():
+            sets = {"ts": [(Stream("pre_val_ts.bin"), 1)], "wiki": [(Stream("pre_val_wiki.bin"), 1)]}
+            for n in a.sft_names.split(","):
+                sets[n] = [(Stream(f"{n}_val.bin", f"{n}_val_mask.bin"), 1)]
+            for k, src in sets.items():
                 ls = [model(*get_batch(src, rng, 16, margs.max_seq_len, dev))[1].item() for _ in range(a.batches)]
                 res[k] = np.mean(ls)
         print(("8-bit fake-quant" if qat else "float32") + " val loss: " + "  ".join(f"{k} {v:.3f}" for k, v in res.items()))
