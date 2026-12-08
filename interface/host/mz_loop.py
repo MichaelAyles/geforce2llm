@@ -147,7 +147,8 @@ def main():
                 import calibrate_map
                 w, h = (1600, min(1200, comp.ws_rows)) if comp.width >= 1600 else (640, 480)
                 try:
-                    _, rep = calibrate_map.calibrate(agp, w, h, comp.pitch, 0, a.server)
+                    _, rep = calibrate_map.calibrate(agp, w, h, comp.pitch, 0)   # capture_server itself ($GF2_CAPTURE),
+                    #                                   not --server, which may be public_server's private port
                     print("capture " + rep, flush=True)
                 except Exception as e:          # no capture server, no signal: the overlay keeps its old map
                     print(f"(capture map not measured: {e})", file=sys.stderr)
