@@ -1076,7 +1076,9 @@ static void D_Endoom(void)
     // in screensaver or control test mode. Only show it once the
     // game has actually started.
 
-    if (!show_endoom || !main_loop_started
+    // geforce2llm: no text mode to show ENDOOM on, and the exit(0) below would hang the Teensy (newlib's _exit
+    // spins) before I_Quit reaches DG_Exit, which restarts Doom. Quit Game froze on its last frame.
+    if (1 || !show_endoom || !main_loop_started
      || screensaver_mode || M_CheckParm("-testcontrols") > 0)
     {
         return;
