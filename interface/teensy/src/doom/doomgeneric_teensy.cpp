@@ -25,6 +25,8 @@
 //   A5 'B'                          reboot
 //   A5 'G'                          (DOOM_GPU builds) switch between the GeForce's 3D engine and the software
 //                                   renderer
+//   A5 'F'                          (DOOM_GPU builds) how GPU frames reach the screen, in turn: page flip
+//                                   (PCRTC_START, the default), copy FB1 to FB0 on the card, draw into FB0
 // Text from the firmware (Doom's console output, "@..." status lines) goes the other way.
 //
 // Optional: a USB keyboard on the Teensy's USB host port (DOOM_USBHOST, USBHost_t36).
@@ -373,6 +375,7 @@ static void poll_serial(void)
             else if (c == 'B') reboot();
 #ifdef DOOM_GPU
             else if (c == 'G') gpu_toggle();
+            else if (c == 'F') gpu_set_present((gpu_present + 1) % 3);
 #endif
             else if (c == 0xA5) state = 1;
             break;

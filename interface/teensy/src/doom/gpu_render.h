@@ -13,6 +13,10 @@ int  gpu_init(void);                // bring the card up (nv11_init.h), upload p
 void gpu_shutdown(void);            // back to the software renderer's framebuffer (scanout at VRAM 0)
 void gpu_resume(void);              // after gpu_shutdown: the GPU path again (textures stay in VRAM)
 
+enum { GPU_FLIP, GPU_COPY, GPU_DIRECT };
+extern int gpu_present;             // how frames reach the screen (gpu_render.c); -DGPU_PRESENT=... sets the default
+void gpu_set_present(int mode);
+
 // hooks in the Doom core (each marked "geforce2llm")
 void gpu_level_setup(void);         // P_SetupLevel, after the level's BSP is loaded
 void gpu_view_begin(void);          // R_RenderPlayerView, before the BSP walk

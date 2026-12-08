@@ -690,6 +690,21 @@ COLD static void clear_vram(uint32_t off, uint32_t bytes, uint8_t v)
 }
 
 static int back;                        // buffer being drawn: 0 FB0, 1 FB1
+
+// How a finished frame reaches the screen (gpu_set_present, serial A5 'F' on the Teensy):
+//   GPU_FLIP    draw into the buffer not on screen, then point the CRTC at it (PCRTC_START): no tearing
+//   GPU_COPY    draw into FB1, then copy it to FB0 (on screen) on the card: for when PCRTC_START does not move the
+//               picture (render to texture, as the sprite clipping uses; may tear)
+//   GPU_DIRECT  draw straight into FB0, on screen (the picture is built in view; the last resort)
+#ifndef GPU_PRESENT
+#define GPU_PRESENT GPU_FLIP
+#endif
+int gpu_present = GPU_PRESENT;
+
+static inline uint32_t draw_buf(void)
+{
+    return gpu_present == GPU_FLIP ? (back ? FB1 : FB0) : gpu_present == GPU_COPY ? FB1 : FB0;
+}
 static uint32_t frame_no;
 
 COLD int gpu_init(void)
@@ -718,6 +733,23 @@ COLD void gpu_shutdown(void)
 {
     dg_gpu_active = 0;
     j3_mem_write32(R_PCRTC_START, FB0);
+}
+
+static int present_next = -1;           // a mode change waits for the end of the frame being drawn
+
+COLD void gpu_set_present(int mode)
+{
+    present_next = mode;
+}
+
+COLD static void apply_present(int mode)
+{
+    gpu_present = mode;
+    back = 1;
+    j3_mem_write32(R_PCRTC_START, FB0);     // FB0 on screen; GPU_FLIP draws FB1 next
+    dg_video_invalidate();                  // the overlay goes out whole again
+    gpu_log("@GPU present: %s", mode == GPU_FLIP ? "page flip (PCRTC_START)" : mode == GPU_COPY ?
+            "draw into FB1, copy to FB0 on the card" : "draw straight into FB0");
 }
 
 COLD void gpu_resume(void)
@@ -1583,7 +1615,7 @@ WARM static void draw_sprites(void)
             x1 = fmaxv(x1, sprs[i].x1);
             y1 = fmaxv(y1, sprs[i].y1);
         }
-    uint32_t backbuf = back ? FB1 : FB0;
+    uint32_t backbuf = draw_buf();
     if (x1 > x0) {
         set_target(WORLD);
         set_scissor(win_x, win_y, win_w, win_h);
@@ -1681,7 +1713,7 @@ WARM static void frame_begin(void)
     gpu_stats.dwords = gpu_stats.polys = gpu_stats.quads = gpu_stats.subsectors = gpu_stats.sprites = 0;
     gpu_stats.clips = 0;
     gpu_stats.state = 0;
-    set_target(back ? FB1 : FB0);
+    set_target(draw_buf());
 }
 
 WARM void gpu_view_end(void)
@@ -1812,6 +1844,12 @@ WARM void gpu_frame(const uint8_t *screen)
         screen_quad(0, 0, 640, STRIP_H, 0, 0, 640, STRIP_H);
     }
     set_comb(COMB_TEX, 0);
+    if (gpu_present == GPU_COPY) {          // FB1 -> FB0, one textured quad
+        set_target(FB0);
+        set_atest(0);
+        bind_rect(FB1, 640, 480, FB_PITCH);
+        screen_quad(0, 0, 640, 480, 0, 0, 640, 480);
+    }
     // fence, kick, wait for the card, show the buffer
     gpu_ref++;
     m1(M_REF_CNT, gpu_ref);
@@ -1825,12 +1863,16 @@ WARM void gpu_frame(const uint8_t *screen)
         }
     }
     gpu_stats.wait_us = gpu_micros() - tw;
-    if (gpu_ok) {
+    if (gpu_ok && gpu_present == GPU_FLIP) {
         j3_mem_write32(R_PCRTC_START, back ? FB1 : FB0);
         back ^= 1;
     }
     frame_open = 0;
     view_drawn = 0;
+    if (present_next >= 0) {
+        apply_present(present_next);
+        present_next = -1;
+    }
     frame_no++;
     gpu_stats.frames++;
     gpu_stats.dwords_total += gpu_stats.dwords;

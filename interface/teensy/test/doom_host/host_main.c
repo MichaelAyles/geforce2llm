@@ -226,6 +226,8 @@ void DG_DrawFrame(void)
             gpu_debug = atoi(getenv("GPU_DEBUG"));
         if (gpu_debug & 64) ; else if (gpu_init())
             printf("host: gpu_init failed: software renderer\n");
+        if (getenv("GPU_PRESENT"))          // 0 page flip, 1 copy FB1 -> FB0, 2 draw into FB0
+            gpu_set_present(atoi(getenv("GPU_PRESENT")));
     }
     if (getenv("GPU_CARVE") && frame_no + 1 == atoi(getenv("GPU_CARVE"))) {
         extern void gpu_dump_carve(const char *);
