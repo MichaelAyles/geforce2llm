@@ -34,6 +34,7 @@ typedef struct {
     uint32_t polys, quads, subsectors, sprites, state;   // last frame
     uint32_t clips;             // last frame: polygons restored over sprites from the sprite-less view
     uint32_t wait_us;           // last frame: time waiting for the card to finish
+    uint32_t vsync_us;          // last frame: time waiting for the raster to wrap after a flip
     uint32_t emit_us;           // last frame: time spent in gpu_view_end + gpu_frame (geometry, emission, link)
     uint32_t resets;            // the card stuck and was brought up again
     uint32_t upload_bytes, upload_ms;

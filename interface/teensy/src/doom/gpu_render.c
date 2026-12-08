@@ -100,6 +100,7 @@ gpu_stats_t gpu_stats;
 #define R_PGRAPH_DATA   (BAR0 + 0x400708)
 #define R_PGRAPH_FIFO   (BAR0 + 0x400720)
 #define R_PCRTC_START   (BAR0 + 0x600800)
+#define R_PCRTC_RASTER  (BAR0 + 0x600808)   // bits 0-10: the scanline being sent
 #define R_USER_PUT      (BAR0 + 0x800040)
 #define R_USER_GET      (BAR0 + 0x800044)
 #define R_USER_REF      (BAR0 + 0x800048)
@@ -186,7 +187,9 @@ static void put(void)
 }
 
 // the card starts on a frame's commands while the Teensy is still working out the rest
+#ifndef KICK_DW
 #define KICK_DW 2048
+#endif
 
 static void pb_flush(void)
 {
@@ -1868,6 +1871,20 @@ WARM void gpu_frame(const uint8_t *screen)
     if (gpu_ok && gpu_present == GPU_FLIP) {
         j3_mem_write32(R_PCRTC_START, back ? FB1 : FB0);
         back ^= 1;
+        // The CRTC takes the new start at the next frame: until the raster wraps, the buffer we are about to
+        // draw into is still on screen (tearing at 70 fps on a 60 Hz mode). Wait for the wrap (<= ~17 ms).
+        uint32_t tv = gpu_micros(), l0 = rd(R_PCRTC_RASTER) & 0x7ff, l;
+        while ((l = rd(R_PCRTC_RASTER) & 0x7ff) >= l0) {
+            l0 = l;
+            if (gpu_micros() - tv > 25000) {
+                static int warned;
+                if (!warned++)
+                    gpu_log("@GPU vsync wait: PCRTC_RASTER never wrapped (%08lX); flipping without it",
+                            (unsigned long)rd(R_PCRTC_RASTER));
+                break;
+            }
+        }
+        gpu_stats.vsync_us = gpu_micros() - tv;
     }
     frame_open = 0;
     view_drawn = 0;

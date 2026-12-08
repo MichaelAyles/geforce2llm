@@ -602,13 +602,13 @@ void DG_DrawFrame(void)
                 static uint64_t d0;
                 uint32_t fr = gpu_stats.frames - f0;
                 Serial.printf("@GPUSTAT %lu push dwords a frame (last %lu: %lu ss, %lu quads, %lu polys, %lu sprites, "
-                              "%lu state), emit %lu us, wait %lu us, %lu resets\n",
+                              "%lu state), emit %lu us, wait %lu us, vsync %lu us, %lu resets\n",
                               (unsigned long)(fr ? (gpu_stats.dwords_total - d0) / fr : 0),
                               (unsigned long)gpu_stats.dwords, (unsigned long)gpu_stats.subsectors,
                               (unsigned long)gpu_stats.quads, (unsigned long)gpu_stats.polys,
                               (unsigned long)gpu_stats.sprites, (unsigned long)gpu_stats.state,
                               (unsigned long)gpu_stats.emit_us, (unsigned long)gpu_stats.wait_us,
-                              (unsigned long)gpu_stats.resets);
+                              (unsigned long)gpu_stats.vsync_us, (unsigned long)gpu_stats.resets);
                 f0 = gpu_stats.frames;
                 d0 = gpu_stats.dwords_total;
             }
