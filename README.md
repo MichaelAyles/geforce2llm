@@ -101,3 +101,7 @@ python3 hw/scripts/render_pngs.py                  # hw/renders/*.png
 ```
 
 The bring-up order, including how to mask the card's finger stems before soldering, is in section 10 of `hw/spec/SPEC.md`.
+
+## Licence
+
+MIT (see [LICENSE](LICENSE)). The exceptions are the Doom port in `interface/teensy/src/doom/`, which is GPL-2.0 because it's built on doomgeneric, and the vendored x86emu, which keeps its X.Org licence.
