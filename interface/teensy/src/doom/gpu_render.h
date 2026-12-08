@@ -14,6 +14,7 @@ void gpu_shutdown(void);            // back to the software renderer's framebuff
 void gpu_resume(void);              // after gpu_shutdown: the GPU path again (textures stay in VRAM)
 
 enum { GPU_FLIP, GPU_COPY, GPU_DIRECT };
+extern int gpu_debug;               // bits that leave parts of the view out (gpu_render.c)
 extern int gpu_present;             // how frames reach the screen (gpu_render.c); -DGPU_PRESENT=... sets the default
 void gpu_set_present(int mode);
 

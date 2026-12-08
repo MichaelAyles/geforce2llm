@@ -81,8 +81,9 @@ void R_GpuTextureInfo(int texnum, int *w, int *h, int *patchcount);
 void R_GpuTexturePatch(int texnum, int i, int *lump, int *ox, int *oy);
 
 int dg_gpu_active;
-int gpu_debug;
-uint32_t gpu_sky_polys;                // sky polygons drawn (tests)                          // bit 0: no walls, 1: no floors/ceilings, 2: no sprites (tests)
+int gpu_debug;                          // 1 no walls, 2 no floors/ceilings, 4 no sprites, 8 full bright,
+                                        // 32 sky trace, 64 no gpu_init (host test), 128 no sprite clipping
+uint32_t gpu_sky_polys;                // sky polygons drawn (tests)
 gpu_stats_t gpu_stats;
 
 // ---------------------------------------------------------------- the card
@@ -1609,7 +1610,7 @@ WARM static void draw_sprites(void)
     // copy the part of the view that clipped sprites cover to WORLD
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     for (int i = 0; i < nsprs; i++)
-        if (sprite_occluders(&sprs[i], 0)) {
+        if (!(gpu_debug & 128) && sprite_occluders(&sprs[i], 0)) {
             x0 = fminv(x0, sprs[i].x0);
             y0 = fminv(y0, sprs[i].y0);
             x1 = fmaxv(x1, sprs[i].x1);

@@ -27,6 +27,8 @@
 //                                   renderer
 //   A5 'F'                          (DOOM_GPU builds) how GPU frames reach the screen, in turn: page flip
 //                                   (PCRTC_START, the default), copy FB1 to FB0 on the card, draw into FB0
+//   A5 'X' n                        (DOOM_GPU builds) gpu_debug = n, bits that leave parts out (gpu_render.c): 1 walls,
+//                                   2 floors and ceilings, 4 sprites, 8 full bright, 128 sprite clipping
 // Text from the firmware (Doom's console output, "@..." status lines) goes the other way.
 //
 // Optional: a USB keyboard on the Teensy's USB host port (DOOM_USBHOST, USBHost_t36).
@@ -358,7 +360,7 @@ extern "C" void gpu_log(const char *fmt, ...)
 
 static void poll_serial(void)
 {
-    static int state;                   // 0 idle, 1 after A5, 2/3 waiting for the key of D/U
+    static int state;                   // 0 idle, 1 after A5, 2/3 waiting for the key of D/U, 4 for X's byte
     while (Serial.available()) {
         int c = Serial.read();
         switch (state) {
@@ -369,6 +371,9 @@ static void poll_serial(void)
             state = 0;
             if (c == 'D') state = 2;
             else if (c == 'U') state = 3;
+#ifdef DOOM_GPU
+            else if (c == 'X') state = 4;
+#endif
             else if (c == 'W') upload_wad();
             else if (c == 'V') dg_video_invalidate();
             else if (c == 'S') stats_on = !stats_on;
@@ -384,6 +389,13 @@ static void poll_serial(void)
             key_event(state == 2, (uint8_t)c);
             state = 0;
             break;
+#ifdef DOOM_GPU
+        case 4:
+            gpu_debug = c;
+            Serial.printf("@GPU debug %d\n", c);
+            state = 0;
+            break;
+#endif
         }
     }
 }
