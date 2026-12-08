@@ -513,6 +513,13 @@ void P_LoadBlockMap (int lump)
     lumplen = W_LumpLength(lump);
     count = lumplen / 2;
 	
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    // geforce2llm: the lump is used in place (in flash on the Teensy: 7-19 KB of zone saved). It is read only and
+    // already in the native byte order.
+    blockmaplump = W_CacheLumpNum(lump, PU_LEVEL);
+    blockmap = blockmaplump + 4;
+    (void)i;
+#else
     blockmaplump = Z_Malloc(lumplen, PU_LEVEL, NULL);
     W_ReadLump(lump, blockmaplump);
     blockmap = blockmaplump + 4;
@@ -523,6 +530,7 @@ void P_LoadBlockMap (int lump)
     {
 	blockmaplump[i] = SHORT(blockmaplump[i]);
     }
+#endif
 		
     // Read the header
 

@@ -5,12 +5,17 @@
 // crashes here as it would fault on the Teensy. Time is simulated (one tic, 1/35 s, per frame), so runs are
 // repeatable and fast.
 //
-//   doom_host --wad doom1.wad [--zone 400] [--zone2 KB] [--frames 600] [--shot 50,300] [--out dir] [--mode 0|1|2]
-//             [--key FRAME:KEY:FRAMES]... [--csv frames.csv] [-- doom arguments, e.g. -warp 1 1]
+//   doom_host --wad doom1.wad [--zone 400] [--zone2 KB] [--tzone KB --tzone2 KB] [--frames 600] [--shot 50,300]
+//             [--out dir] [--mode 0|1|2] [--key FRAME:KEY:FRAMES]... [--csv frames.csv] [-- doom arguments, e.g. -warp 1 1]
 //   doom_host --wad doom1.wad --dump-image packed.bin     the packed image only (compare with host/doom_wad.py --pack)
 //
 // KEY: up down left right fire use enter esc tab space shift alt, or a single character. Prints the zone use and
 // the link writes per frame; writes PPM screenshots (the framebuffer through the DAC) to --out.
+//
+// Memory: this build is 64-bit, so Doom's structures are bigger than on the Teensy. --tzone / --tzone2 (KB of RAM2,
+// KB of RAM1 left over: the @MEM line at boot) run a model of the Teensy's zone next to this one (zone_model.c):
+// every allocation is replayed there with the Teensy's sizes, and a run that would run out of zone on the Teensy
+// ends here the same way. --zone then only needs to be big enough not to purge first.
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +30,7 @@
 #include "wad_image.h"
 #include "j3link.h"
 #include "j3link_fake.h"
+#include "zone_model.h"
 #ifdef DOOM_GPU
 #include <stdarg.h>
 #include "gpu_render.h"
@@ -50,6 +56,7 @@ uint32_t dg_wad_size;
 
 static int zone_kb = 400;
 static int zone2_kb;                    // a second region, as the Teensy adds what RAM1 has left
+static int tzone_kb, tzone2_kb;         // the Teensy zone model (zone_model.c): RAM2 block, RAM1 left over
 static int frames_max = 600;
 static const char *outdir = ".";
 static uint64_t now_us;                 // simulated clock
@@ -167,6 +174,10 @@ unsigned char *DG_ZoneBase(int *size)
 
 void DG_ZoneExtra(void)
 {
+    if (tzone_kb > 0) {
+        zm_init(tzone_kb * 1024, tzone2_kb * 1024);
+        printf("host: Teensy zone model: %d KB + %d KB\n", tzone_kb, tzone2_kb);
+    }
     if (zone2_kb > 0) {
         void *p = malloc(zone2_kb * 1024);
         Z_AddRegion(p, zone2_kb * 1024);
@@ -297,6 +308,7 @@ static void report(void)
     Z_Stats(&locked, &peak, &fp, &lf);
     printf("host: zone %d+%d KB: non-purgeable now %d KB, peak %d KB; free or purgeable %d KB, largest free %d KB\n",
            zone_kb, zone2_kb, locked / 1024, peak / 1024, fp / 1024, lf / 1024);
+    zm_report();
     printf("host: video mode %d, %u frames, %llu pixel dwords in all, %u palette loads; link writes %llu memory, "
            "%llu I/O, %llu stray\n", dg_video_mode, dg_video_stats.frames,
            (unsigned long long)dg_video_stats.dwords_total, dg_video_stats.palette_loads,
@@ -337,6 +349,10 @@ int main(int argc, char **argv)
             zone_kb = atoi(argv[++i]);
         else if (!strcmp(a, "--zone2") && i + 1 < argc)
             zone2_kb = atoi(argv[++i]);
+        else if (!strcmp(a, "--tzone") && i + 1 < argc)
+            tzone_kb = atoi(argv[++i]);
+        else if (!strcmp(a, "--tzone2") && i + 1 < argc)
+            tzone2_kb = atoi(argv[++i]);
         else if (!strcmp(a, "--frames") && i + 1 < argc)
             frames_max = atoi(argv[++i]);
         else if (!strcmp(a, "--out") && i + 1 < argc)

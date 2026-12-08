@@ -1098,7 +1098,9 @@ state_t	states[NUMSTATES] DG_FLASH_DATA = {
 };
 
 
-mobjinfo_t mobjinfo[NUMMOBJTYPES] = {
+// geforce2llm: mobjinfo[] is never written either (-fast / nightmare missile speeds: P_MobjInfo in p_mobj.c), so it
+// stays in flash too (12 KB of RAM).
+mobjinfo_t mobjinfo[NUMMOBJTYPES] DG_FLASH_DATA = {
 
     {		// MT_PLAYER
 	-1,		// doomednum

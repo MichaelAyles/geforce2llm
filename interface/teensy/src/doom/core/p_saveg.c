@@ -1656,7 +1656,7 @@ void P_UnArchiveThinkers (void)
 	    mobj->target = NULL;
             mobj->tracer = NULL;
 	    P_SetThingPosition (mobj);
-	    mobj->info = &mobjinfo[mobj->type];
+	    mobj->info = P_MobjInfo(mobj->type);     // geforce2llm
 	    mobj->floorz = mobj->subsector->sector->floorheight;
 	    mobj->ceilingz = mobj->subsector->sector->ceilingheight;
 	    mobj->thinker.function.acp1 = (actionf_p1)P_MobjThinker;

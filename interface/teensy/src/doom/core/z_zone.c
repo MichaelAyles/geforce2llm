@@ -70,6 +70,15 @@ memzone_t*	mainzone;
 static void *zone_seam_user;            // user of the static block that starts a second region
 int z_locked_bytes, z_locked_peak;
 
+// geforce2llm (host test only, DG_ZONE_MODEL): every allocation, free and tag change is also reported to a model
+// of the Teensy's zone (test/doom_host/zone_model.c), which replays it with the Teensy's block sizes.
+#ifdef DG_ZONE_MODEL
+void DG_ZoneModel(int op, void *ptr, int size, int tag, void *caller);
+#define ZONE_MODEL(op, p, s, t, c) DG_ZoneModel(op, p, s, t, c)
+#else
+#define ZONE_MODEL(op, p, s, t, c)
+#endif
+
 static void Z_Account(int tag, int size)
 {
     if (tag != PU_FREE && tag < PU_PURGELEVEL)
@@ -151,6 +160,8 @@ void Z_Free (void* ptr)
 
     if (block->id != ZONEID)
 	I_Error ("Z_Free: freed a pointer without ZONEID");
+
+    ZONE_MODEL(2, ptr, 0, 0, NULL);     // geforce2llm
 		
     if (block->tag != PU_FREE && block->user != NULL)
     {
@@ -214,6 +225,7 @@ Z_Malloc
     memblock_t* newblock;
     memblock_t*	base;
     void *result;
+    int asked = size;                   // geforce2llm: for ZONE_MODEL
 
     size = (size + MEM_ALIGN - 1) & ~(MEM_ALIGN - 1);
     
@@ -307,6 +319,8 @@ Z_Malloc
     mainzone->rover = base->next;	
 	
     base->id = ZONEID;
+
+    ZONE_MODEL(1, result, asked, tag, __builtin_return_address(0));    // geforce2llm
     
     return result;
 }
@@ -466,6 +480,7 @@ void Z_ChangeTag2(void *ptr, int tag, char *file, int line)
     Z_Account(block->tag, -block->size);
     block->tag = tag;
     Z_Account(block->tag, block->size);
+    ZONE_MODEL(3, ptr, 0, tag, NULL);   // geforce2llm
 }
 
 void Z_ChangeUser(void *ptr, void **user)

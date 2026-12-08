@@ -42,7 +42,9 @@
 
 // Networking and tick handling related.
 
-#define BACKUPTICS 128
+// geforce2llm: 32, not 128 (no network game here; single player never builds more than 8 tics ahead, d_loop.c
+// BuildNewTic): ticdata[] shrinks from 20 KB to 5 KB of RAM1, which the zone gets
+#define BACKUPTICS 32
 
 typedef struct _net_module_s net_module_t;
 typedef struct _net_packet_s net_packet_t;

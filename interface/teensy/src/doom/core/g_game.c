@@ -1811,17 +1811,11 @@ G_InitNew
 
     if (fastparm || (skill == sk_nightmare && gameskill != sk_nightmare) )
     {
-	fast_sargs = true;          // geforce2llm: states[] is read-only (p_mobj.c halves these tics)
-	mobjinfo[MT_BRUISERSHOT].speed = 20*FRACUNIT;
-	mobjinfo[MT_HEADSHOT].speed = 20*FRACUNIT;
-	mobjinfo[MT_TROOPSHOT].speed = 20*FRACUNIT;
+	fast_sargs = true;          // geforce2llm: states[] and mobjinfo[] are read-only (p_mobj.c: tics, P_MobjInfo)
     }
     else if (skill != sk_nightmare && gameskill == sk_nightmare)
     {
 	fast_sargs = false;
-	mobjinfo[MT_BRUISERSHOT].speed = 15*FRACUNIT;
-	mobjinfo[MT_HEADSHOT].speed = 10*FRACUNIT;
-	mobjinfo[MT_TROOPSHOT].speed = 10*FRACUNIT;
     }
 
     // force players to be initialized upon first level load

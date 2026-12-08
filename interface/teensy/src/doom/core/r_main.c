@@ -93,7 +93,7 @@ angle_t			clipangle;
 // maps the visible view angles to screen X coordinates,
 // flattening the arc to a flat projection plane.
 // There will be many angles mapped to the same X. 
-int			viewangletox[FINEANGLES/2];
+short			viewangletox[FINEANGLES/2];   // geforce2llm: short, not int (values -1..viewwidth+1): 8 KB of RAM1
 
 // The xtoviewangleangle[] table maps a screen pixel
 // to the lowest viewangle that maps back to x ranges

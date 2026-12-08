@@ -26,9 +26,16 @@ Changes (each marked "geforce2llm" in the code):
   z_zone.h/.c     Z_AddRegion: a second region (RAM1 left over), behind a static block so free blocks never merge
                   across the gap; Z_Stats and a count of non-purgeable bytes with its peak; Z_Init calls
                   DG_ZoneExtra
-  info.c          states[] in flash on the Teensy (DG_FLASH_DATA, 27 KB of RAM saved)
+  info.c          states[] and mobjinfo[] in flash on the Teensy (DG_FLASH_DATA, 27 KB + 12 KB of RAM saved)
   g_game.c,       -fast / nightmare no longer halve the demons' tics in states[] (read-only now): p_mobj.c does it
-  p_mobj.c/.h     when a mobj enters one of those states (fast_sargs)
+  p_mobj.c/.h,    when a mobj enters one of those states (fast_sargs); nor write the three faster missiles' speeds
+  p_saveg.c       into mobjinfo[]: P_MobjInfo gives those mobjs a RAM copy with the fast speed
+  p_setup.c       P_LoadBlockMap uses the BLOCKMAP lump in place (little-endian, read only): 7-19 KB of zone a map
+  net_defs.h      BACKUPTICS 32, not 128 (single player only): ticdata[] 5 KB instead of 20 KB
+  r_main.c,       viewangletox[] is short, not int (values -1..viewwidth+1): 8 KB of RAM
+  r_state.h
+  z_zone.c        DG_ZONE_MODEL (host test only): allocations, frees and tag changes are reported to
+                  test/doom_host/zone_model.c, a model of the Teensy's zone with the Teensy's block sizes
   statdump.c      MAX_CAPTURES 1 (was 32: 6 KB of RAM for -statdump)
 
 GeForce renderer hooks (DOOM_GPU builds only, env doomgpu; see ../gpu_render.c), each marked "geforce2llm":

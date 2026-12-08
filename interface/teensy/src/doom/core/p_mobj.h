@@ -282,5 +282,6 @@ typedef struct mobj_s
 
 
 extern boolean fast_sargs;     // geforce2llm: -fast / nightmare demons (p_mobj.c)
+mobjinfo_t *P_MobjInfo(mobjtype_t type);   // geforce2llm: mobjinfo[type], or a faster missile's copy
 
 #endif

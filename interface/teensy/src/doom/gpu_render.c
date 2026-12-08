@@ -519,34 +519,29 @@ COLD static int bring_up(void)
     return 1;
 }
 
-static inline uint32_t spread(uint32_t v)
+static inline uint32_t compact(uint32_t v)        // every other bit (0, 2, 4, ...), packed
 {
-    v = (v | (v << 8)) & 0x00FF00FFu;
-    v = (v | (v << 4)) & 0x0F0F0F0Fu;
-    v = (v | (v << 2)) & 0x33333333u;
-    return (v | (v << 1)) & 0x55555555u;
+    v &= 0x55555555u;
+    v = (v | (v >> 1)) & 0x33333333u;
+    v = (v | (v >> 2)) & 0x0F0F0F0Fu;
+    v = (v | (v >> 4)) & 0x00FF00FFu;
+    return (v | (v >> 8)) & 0x0000FFFFu;
 }
 
-// texel (x, y) of a swizzled POT surface (nv11.py swizzle_offset, Mesa nv30_transfer.c swizzle2d)
-static inline uint32_t swz(int x, int y, int lw, int lh)
-{
-    int k = lw < lh ? lw : lh;
-    uint32_t km = (1u << k) - 1;
-    return (spread((uint32_t)x & km) | (spread((uint32_t)y & km) << 1)) +
-           ((((uint32_t)(y >> k) << (lw - k)) + (uint32_t)(x >> k)) << (2 * k));
-}
+// Upload scratch: the software renderer's visplanes (85 KB of RAM1), idle while the GeForce draws. gpu_init runs
+// between two frames (the next software frame starts with R_ClearPlanes), so no zone memory is needed: the
+// linear image (up to 64 KB) and a 16 KB chunk of swizzled texels.
+#define UMAX  65536
+#define CHUNK 16384
+static uint8_t *ubuf, *sbuf;
 
-static uint8_t *ubuf, *sbuf;                  // 64 KB each, from the zone while uploading
-#define UMAX 65536
-
-// a POT INDEX8 image (row-major, (1<<lw) x (1<<lh)) into VRAM, swizzled; returns its offset (128-byte aligned)
+// a POT INDEX8 image (row-major, (1<<lw) x (1<<lh)) into VRAM, swizzled; returns its offset (128-byte aligned).
+// Swizzled offset i holds texel (x, y) with the low 2k bits of i interleaving x and y (k = min(lw, lh)) and the
+// rest the block index (y >> k) << (lw - k) | (x >> k) (nv11.py swizzle_offset, Mesa nv30_transfer.c swizzle2d).
 COLD static uint32_t upload_index8(const uint8_t *lin, int lw, int lh)
 {
-    int W = 1 << lw, H = 1 << lh;
-    for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++)
-            sbuf[swz(x, y, lw, lh)] = lin[y * W + x];
-    uint32_t size = (uint32_t)(W * H);
+    int W = 1 << lw, k = lw < lh ? lw : lh;
+    uint32_t size = 1u << (lw + lh), lomask = (1u << (2 * k)) - 1, xhmask = (1u << (lw - k)) - 1;
     uint32_t off = vram_next;
     uint32_t span = (size + 127) & ~127u;
     if (off + span > TEX_END) {
@@ -554,12 +549,20 @@ COLD static uint32_t upload_index8(const uint8_t *lin, int lw, int lh)
         return 0;
     }
     vram_next += span;
-    if (size < 4) {
-        memset(sbuf + size, TRANSPARENT, 4 - size);
-        size = 4;
+    for (uint32_t base = 0; base < size; base += CHUNK) {
+        uint32_t n = size - base < CHUNK ? size - base : CHUNK;
+        for (uint32_t o = 0; o < n; o++) {
+            uint32_t i = base + o, lo = i & lomask, hi = i >> (2 * k);
+            uint32_t x = compact(lo) | (hi & xhmask) << k, y = compact(lo >> 1) | (hi >> (lw - k)) << k;
+            sbuf[o] = lin[y * W + x];
+        }
+        if (n < 4) {
+            memset(sbuf + n, TRANSPARENT, 4 - n);
+            n = 4;
+        }
+        j3_burst32(BAR1 + off + base, (const uint32_t *)sbuf, n / 4);
+        gpu_stats.upload_bytes += n;
     }
-    j3_burst32(BAR1 + off, (const uint32_t *)sbuf, size / 4);
-    gpu_stats.upload_bytes += size;
     return off;
 }
 
@@ -601,13 +604,17 @@ COLD static void tile(uint8_t *img, int w, int h, int W, int H)
         memcpy(img + y * W, img + (y % h) * W, W);
 }
 
+#define R_MAXVISPLANES 128                // r_plane.c MAXVISPLANES
+extern visplane_t visplanes[R_MAXVISPLANES];
+typedef char visplanes_hold_the_upload_scratch[sizeof visplanes >= UMAX + CHUNK ? 1 : -1];
+
 COLD static void upload_all(void)
 {
     uint32_t t0 = gpu_micros();
     gpu_stats.upload_bytes = 0;
     vram_next = TEX_BASE;
-    ubuf = Z_Malloc(UMAX, PU_STATIC, NULL);
-    sbuf = Z_Malloc(UMAX, PU_STATIC, NULL);
+    ubuf = (uint8_t *)visplanes;
+    sbuf = ubuf + UMAX;
 
     // palettes: colormap c, index i -> A8R8G8B8 with the result index in every colour byte (B8 keeps blue)
     const uint8_t *cmap = W_CacheLumpName("COLORMAP", PU_STATIC);
@@ -663,8 +670,6 @@ COLD static void upload_all(void)
         draw_patch(ubuf, 1 << lw, w, h, p, 0, 0);
         gt_sprite[s] = (gtex_t){upload_index8(ubuf, lw, lh), (uint8_t)lw, (uint8_t)lh, (uint16_t)w, (uint16_t)h};
     }
-    Z_Free(sbuf);
-    Z_Free(ubuf);
     sbuf = ubuf = NULL;
     gpu_stats.upload_ms = (gpu_micros() - t0) / 1000;
     gpu_log("@GPU uploaded %d palettes, %d textures, %d flats, %d sprites: %lu KB of VRAM (0x%06lX-0x%06lX) in %lu ms",

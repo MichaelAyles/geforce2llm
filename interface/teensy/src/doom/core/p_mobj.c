@@ -52,6 +52,21 @@ static int StateTics(state_t *st)
     return tics;
 }
 
+// geforce2llm: mobjinfo[] is read-only too. With -fast / nightmare, three missiles fly faster (20 units a tic, as
+// G_InitNew used to write into mobjinfo[]): their mobjs point at these copies.
+static mobjinfo_t fast_missiles[3];
+
+mobjinfo_t *P_MobjInfo(mobjtype_t type)
+{
+    int i = type == MT_BRUISERSHOT ? 0 : type == MT_HEADSHOT ? 1 : type == MT_TROOPSHOT ? 2 : -1;
+
+    if (!fast_sargs || i < 0)
+        return &mobjinfo[type];
+    fast_missiles[i] = mobjinfo[type];
+    fast_missiles[i].speed = 20*FRACUNIT;
+    return &fast_missiles[i];
+}
+
 //
 // P_SetMobjState
 // Returns true if the mobj is still present.
@@ -529,7 +544,7 @@ P_SpawnMobj
 	
     mobj = Z_Malloc (sizeof(*mobj), PU_LEVEL, NULL);
     memset (mobj, 0, sizeof (*mobj));
-    info = &mobjinfo[type];
+    info = P_MobjInfo(type);       // geforce2llm
 	
     mobj->type = type;
     mobj->info = info;
