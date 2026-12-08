@@ -754,7 +754,11 @@ Minueza (`exec/compiler_mz.py`, plan D, current simulator), calibrated by `exec/
 ctx 256 instead of the trained 512: answers are short, and the KV cache then fits the screen). Tokenizer:
 `sim/model.py` `ChatTokenizer`: BOS `<|user|>` question `<|assistant|>`, stop at EOS 2; byte fallback at ids
 5..260; the encoder works per codepoint like run.c (equal to sentencepiece on every question used).
-SimCard = gpu_model bit for bit (22 positions, 2222 sites).
+SimCard = gpu_model bit for bit (18 positions, 1818 sites).
+Calibration: BOS is an attention sink (from layer 2 on its residual stream is ~7x any other token's), so q12 is
+calibrated with position 0 left out of the activation ranges (`skip_bos`; BOS saturates) and no smoothing
+(alpha 0: the model was trained with fake quantisation of the unsmoothed tensors): teacher-forced top-1 against
+float 65/80 (48/80 with BOS in the ranges), greedy answers identical to float 6/10 (8-bit storage alone: 8/10).
 
 **Layout for a 1600x1200x8 screen (VBE 145h).** The working set is at VRAM 0 with a row stride (pitch) of
 **1664** and 1600 bytes of each row used: pitch 1600 = 12.5 x 128 would start every odd row 64 bytes off the
