@@ -32,9 +32,12 @@
 // Resolution. The view is drawn at the full 640x480 (Doom's 320x200 frame scaled 2 x 2.4 to 4:3), and Doom's
 // projection is reproduced: 90 degree horizontal FOV, vertical scale 1.2 x horizontal.
 //
-// Known differences from the software renderer: sky columns follow Doom's atan mapping piecewise (8 strips); the
-// fuzz effect (spectres, invisibility) is a speckle of black texels; texture heights that are not a power of two
-// tile at the next power of two.
+// Known differences from the software renderer: sky columns follow Doom's atan mapping piecewise (8 strips: within
+// 0.8 texel; 12 or 16 strips matched no more of Doom's pixels); the fuzz effect (spectres, invisibility) is a speckle
+// of black texels; texture heights that are not a power of two tile at the next power of two. Texels are sampled
+// at 640x480, so they differ from Doom's at texel edges: with the view moved by Doom's sampling offset (PIX_DX/DY),
+// 77% (attract demos) to 86% (E1 maps) of Doom's 320x200 pixels are identical, ~12% are a neighbouring pixel's
+// colour, ~2.5% differ otherwise.
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
@@ -866,15 +869,24 @@ WARM static void bind_gtex(const gtex_t *g, int wrap)
 
 // ---- sky: Doom's columns, (viewangle + xtoviewangle[x]) >> ANGLETOSKYSHIFT, piecewise linear in 8 strips
 
+// Doom samples a wall's column at the column's left edge and its rows at their top edge (floors: row centres); a
+// card samples at pixel centres. Moving the view by these (640x480 pixels: half a Doom column, a quarter of a Doom
+// row) puts the card's samples where Doom's are: 66 -> 77% of Doom's pixels identical in the attract demos.
+#ifndef PIX_DX
+#define PIX_DX 1.0f
+#define PIX_DY 0.6f
+#endif
+#ifndef SKY_STRIPS
 #define SKY_STRIPS 8
+#endif
 
 WARM static void sky_tc(float px, float py, float *s, float *t)
 {
     float cx = (float)centerx;
-    float xd = px * 0.5f - (float)viewwindowx;
+    float xd = (px - PIX_DX) * 0.5f - (float)viewwindowx;
     float ang = v_ang + atanf((cx - xd) / cx);
     *s = ang * (1024.0f / 6.2831853f) / 256.0f;
-    float yd = py * (1.0f / 2.4f) - (float)viewwindowy;
+    float yd = (py - PIX_DY) * (1.0f / 2.4f) - (float)viewwindowy;
     *t = (100.0f + (yd - (float)centery) * (320.0f / (float)scaledviewwidth)) / 128.0f;
 }
 
@@ -984,8 +996,17 @@ WARM static int carve(int ss, p2_t *out)
         n = clip2(cur, n, nxt, x1, y1, fx2f(sg->v2->x) - x1, fx2f(sg->v2->y) - y1, 0);
         p2_t *sw = cur; cur = nxt; nxt = sw;
     }
-    memcpy(out, cur, sizeof(p2_t) * n);
-    return n;
+    // drop corners that lie on a straight edge (within 0.01 units: what clipping by a partition that ends up
+    // along an edge leaves behind), 9% of them: each costs 8 dwords in every light band
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const p2_t *a = m ? &out[m - 1] : &cur[n - 1], *b = &cur[i], *c = &cur[i + 1 == n ? 0 : i + 1];
+        float cr = (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
+        float l2 = (c->x - a->x) * (c->x - a->x) + (c->y - a->y) * (c->y - a->y);
+        if (cr * cr > 1e-4f * l2)
+            out[m++] = *b;
+    }
+    return m;
 }
 
 // Doom's node boxes bound the segs below a node, and R_RenderBSPNode skips a child whose box is hidden. A
@@ -1375,7 +1396,7 @@ WARM static int sprite_clip_seg(const spr_t *sp, const drawseg_t *ds, vtx_t out[
     // in front of the sprite? Doom compares the seg's scale at the ends of its visible range with the sprite's,
     // then asks which side of the seg the sprite is on. Scale is 1/depth, affine in screen x along the seg.
     float xa = scr_x(&a), xb = scr_x(&b), ia = 1 / a.d, ib = 1 / b.d;
-    float c1 = 2.0f * (viewwindowx + ds->x1) + 1, c2 = 2.0f * (viewwindowx + ds->x2) + 1;
+    float c1 = 2.0f * (viewwindowx + ds->x1) + PIX_DX, c2 = 2.0f * (viewwindowx + ds->x2) + PIX_DX;  // columns' left edges
     float i1 = ia, i2 = ib;
     if (fabsf(xb - xa) > 1e-3f) {
         i1 = ia + (c1 - xa) / (xb - xa) * (ib - ia);
@@ -1679,8 +1700,8 @@ WARM void gpu_view_end(void)
     win_w = scaledviewwidth * 2;
     win_y = (int)(viewwindowy * 2.4f + 0.5f);
     win_h = (int)((viewwindowy + viewheight) * 2.4f + 0.5f) - win_y;
-    s_cx = (viewwindowx + scaledviewwidth * 0.5f) * 2;
-    s_cy = (viewwindowy + viewheight * 0.5f) * 2.4f;
+    s_cx = (viewwindowx + scaledviewwidth * 0.5f) * 2 + PIX_DX;
+    s_cy = (viewwindowy + viewheight * 0.5f) * 2.4f + PIX_DY;
     s_fx = (float)scaledviewwidth;                     // Doom's projection = centerx: 90 degrees across the view
     s_fy = 1.2f * scaledviewwidth;                     // ... and 2.4 / 2 of it vertically (320x200 -> 640x480)
     s_kx = (win_w * 0.5f + 48) / s_fx;
