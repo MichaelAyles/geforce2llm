@@ -168,7 +168,9 @@ def tune_h264(kbps):
     # pin the rate. And without VBV a 1080p keyframe leaves as one big burst that loses packets on the way:
     # cap the rate over half a second so keyframes are spread out.
     h264.DEFAULT_BITRATE = h264.MIN_BITRATE = h264.MAX_BITRATE = kbps * 1000
-    _Ctx.extra = {"x264-params": f"vbv-maxrate={kbps}:vbv-bufsize={kbps // 2}"}
+    # and aiortc leaves x264 on its default "medium" preset: ~3 cores per 1080p30 stream, enough with two of them to
+    # hold a 12-thread desktop at its thermal limit. veryfast is a fraction of that for a small loss at this bitrate.
+    _Ctx.extra = {"preset": "veryfast", "x264-params": f"vbv-maxrate={kbps}:vbv-bufsize={kbps // 2}"}
     h264.av = _Av()
 
 
