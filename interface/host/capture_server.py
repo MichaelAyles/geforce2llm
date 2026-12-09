@@ -451,7 +451,7 @@ function archive() {
   const e = document.createElement('div'); e.className = 'e';
   const q = document.createElement('div'); q.className = 'q'; q.textContent = '> ' + cur.q;
   const a = document.createElement('div'); a.className = 'a'; a.textContent = cur.a;
-  e.append(q, a); prev.insertBefore(e, prev.children[1] || null);
+  if (cur.q) e.append(q); e.append(a); prev.insertBefore(e, prev.children[1] || null);
   while (prev.children.length > 5) prev.removeChild(prev.lastChild);
 }
 function chat(e) {
