@@ -335,7 +335,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0c0c0c
 #v{position:absolute;left:0;top:0;width:1440px;height:1080px}
 #ov,#cu{position:absolute;left:0;top:0;width:1440px;height:1080px;pointer-events:none}
 #ov rect{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;opacity:.55}
-#ov rect.spot{opacity:1;stroke-width:4;fill:rgba(255,255,255,.10)}
+#ov rect.spot{opacity:1;stroke-width:3;fill:rgba(255,255,255,.08);stroke-dasharray:none}
 #ov text{font:15px ui-monospace,monospace;paint-order:stroke;stroke:#000;stroke-width:4px}
 #cu .t{fill:#fff} #cu .o{fill:none;stroke:#fff;stroke-opacity:.5;stroke-width:1.5;vector-effect:non-scaling-stroke}
 #cu .ring{fill:none;stroke:#fff;stroke-width:3;vector-effect:non-scaling-stroke}
@@ -356,8 +356,8 @@ h1{margin:0;font:700 30px/1.15 system-ui,sans-serif;color:#fff} h1 small{display
 #leg i{display:inline-block;width:12px;height:12px;margin-right:7px;border-radius:2px;vertical-align:-1px}
 #foot{font:17px/1.35 system-ui,sans-serif;color:#ccc;border-top:1px solid #2a2a2a;padding-top:14px}
 #foot b{color:#fff}
-#doom{display:none} body.doom #doom{display:block} body.doom #llm{display:none}
-#llm,#doom{display:flex;flex-direction:column;gap:18px;flex:1;min-height:0} body.doom #doom{display:flex}
+#llm,#doom{display:flex;flex-direction:column;gap:18px;flex:1;min-height:0}
+body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 #doom .r{display:flex;gap:12px;font:17px system-ui,sans-serif;color:#bbb;margin:3px 0}
 #doom kbd{min-width:24px;padding:1px 7px;border:1px solid #555;border-bottom-width:3px;border-radius:4px;background:#222;color:#fff;font:15px ui-monospace,monospace;text-align:center}
 </style></head><body>
@@ -426,9 +426,12 @@ async function loadLayout() {
 }
 function spot() {
   if (!rects.length || document.body.classList.contains('doom')) return;
-  for (const [rc] of rects) rc.classList.remove('spot');
-  const [rc, r] = rects[spotIdx++ % rects.length];
-  rc.classList.add('spot'); ov.appendChild(rc);
+  // a padded box around the spotlighted region, so 1-pixel-high vectors show up too
+  const old = ov.querySelector('rect.spot'); if (old) old.remove();
+  const [, r] = rects[spotIdx++ % rects.length];
+  const p = 6 * L.screen.w / 1440;
+  ov.appendChild(el('rect', {x: r.x - p, y: r.y - p, width: r.w + 2 * p, height: r.h + 2 * p,
+                             stroke: GROUP[r.group] || '#fff', class: 'spot'}));
   document.getElementById('sn').textContent = r.name;
   document.getElementById('sn').style.color = GROUP[r.group] || '#fff';
   document.getElementById('sd').textContent = r.descr + `  (VRAM 0x${r.addr.toString(16).padStart(7, '0')}, ${r.w} x ${r.h})`;
