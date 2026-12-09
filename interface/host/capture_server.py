@@ -7,6 +7,7 @@ then open http://127.0.0.1:8090/ . One ffmpeg process owns the capture card and 
 unchanged; every viewer and every grab is served from them, so the card is opened once (no 3 s re-handshake per
 grab) and nothing else has to open the device. grab.py uses this server when it is running.
 
+  /obs                   a 1920x1080 stream overlay page (OBS browser source): screen + memory map + chat
   /                      the live page
   /stream                multipart MJPEG (what the page shows)
   /frame.jpg             the newest frame as the card sent it
@@ -322,6 +323,158 @@ mc.onchange = () => { document.body.classList.toggle('map', mc.checked); if (mc.
 setInterval(() => { if (mc.checked) loadLayout(); }, 5000);
 </script></body></html>"""
 
+# /obs: a 1920x1080 page for a stream (OBS browser source). Left, the card's screen undistorted back to its own
+# aspect, with the memory map drawn over it and one region at a time spotlighted with its description; right, the
+# question being answered, the answer as it streams, the last few answers and a legend. Doom mode shows the screen
+# and Doom's controls instead.
+OBS_PAGE = b"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>GeForce2 stream</title>
+<style>
+html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0c0c0c;color:#ddd;font:20px system-ui,sans-serif}
+#view{position:absolute;left:0;top:0;width:1440px;height:1080px;overflow:hidden;background:#000}
+#v{position:absolute;left:0;top:0;width:1440px;height:1080px}
+#ov,#cu{position:absolute;left:0;top:0;width:1440px;height:1080px;pointer-events:none}
+#ov rect{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;opacity:.55}
+#ov rect.spot{opacity:1;stroke-width:4;fill:rgba(255,255,255,.10)}
+#ov text{font:15px ui-monospace,monospace;paint-order:stroke;stroke:#000;stroke-width:4px}
+#cu .t{fill:#fff} #cu .o{fill:none;stroke:#fff;stroke-opacity:.5;stroke-width:1.5;vector-effect:non-scaling-stroke}
+#cu .ring{fill:none;stroke:#fff;stroke-width:3;vector-effect:non-scaling-stroke}
+#cu text{font:22px ui-monospace,monospace;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:5px}
+#side{position:absolute;left:1440px;top:0;width:480px;height:1080px;box-sizing:border-box;padding:26px 26px 20px;
+      display:flex;flex-direction:column;gap:18px;background:#111;border-left:1px solid #2a2a2a}
+h1{margin:0;font:700 30px/1.15 system-ui,sans-serif;color:#fff} h1 small{display:block;margin-top:8px;font:400 17px/1.35 system-ui,sans-serif;color:#9a9a9a}
+.lab{font:600 13px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#777;margin-bottom:6px}
+#now .q{font:600 22px/1.3 system-ui,sans-serif;color:#8ab4f8}
+#now .a{margin-top:8px;font:24px/1.35 ui-monospace,monospace;color:#f2f2f2;white-space:pre-wrap;max-height:300px;overflow:hidden}
+#now .a.live:after{content:"\\2588";color:#4a8;animation:b 1s steps(1) infinite} @keyframes b{50%{opacity:0}}
+#now .st{margin-top:8px;font:15px ui-monospace,monospace;color:#888}
+#prev{flex:1;overflow:hidden} #prev .e{margin-bottom:12px;font:16px/1.35 system-ui,sans-serif}
+#prev .e .q{color:#6f93c8} #prev .e .a{color:#aaa;font-family:ui-monospace,monospace}
+#spot{padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
+#spot .n{font:600 18px ui-monospace,monospace} #spot .d{margin-top:4px;font:16px/1.35 system-ui,sans-serif;color:#bbb}
+#leg{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font:15px system-ui,sans-serif;color:#aaa}
+#leg i{display:inline-block;width:12px;height:12px;margin-right:7px;border-radius:2px;vertical-align:-1px}
+#foot{font:17px/1.35 system-ui,sans-serif;color:#ccc;border-top:1px solid #2a2a2a;padding-top:14px}
+#foot b{color:#fff}
+#doom{display:none} body.doom #doom{display:block} body.doom #llm{display:none}
+#llm,#doom{display:flex;flex-direction:column;gap:18px;flex:1;min-height:0} body.doom #doom{display:flex}
+#doom .r{display:flex;gap:12px;font:17px system-ui,sans-serif;color:#bbb;margin:3px 0}
+#doom kbd{min-width:24px;padding:1px 7px;border:1px solid #555;border-bottom-width:3px;border-radius:4px;background:#222;color:#fff;font:15px ui-monospace,monospace;text-align:center}
+</style></head><body>
+<div id="view"><img id="v" src="/stream" alt=""><svg id="ov"></svg><svg id="cu"></svg></div>
+<div id="side">
+<h1>A language model on a GeForce2 MX<small>A graphics card from 2000: no shaders, no CUDA, no PC. Every multiply happens in its fixed-function 3D engine. The picture is its video memory, live.</small></h1>
+<div id="llm">
+  <div id="now"><div class="lab">Now answering</div><div class="q" id="nq">waiting for a question</div><div class="a" id="na"></div><div class="st" id="ns"></div></div>
+  <div id="spot"><div class="lab">In memory</div><div class="n" id="sn"></div><div class="d" id="sd"></div></div>
+  <div id="leg">
+    <span><i style="background:#4dd0e1"></i>vectors</span><span><i style="background:#81c784"></i>matrix products</span>
+    <span><i style="background:#ffd54f"></i>attention</span><span><i style="background:#e0e0e0"></i>key/value cache</span>
+    <span><i style="background:#f06292"></i>logits</span><span>red +, blue &minus;, black 0</span>
+  </div>
+  <div id="prev"><div class="lab">Earlier</div></div>
+</div>
+<div id="doom"><div class="lab">Now playing</div>
+  <div style="font:600 22px system-ui,sans-serif;color:#fff">Doom, drawn by the GeForce's own 3D engine</div>
+  <div style="font:16px/1.4 system-ui,sans-serif;color:#aaa">Doom runs on a Teensy 4.1 microcontroller, which sends walls, floors and sprites to the card as textured polygons.</div>
+  <div><div class="r"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd></span>move</div><div class="r"><span><kbd>&larr;</kbd><kbd>&rarr;</kbd></span>turn</div>
+  <div class="r"><span><kbd>Ctrl</kbd></span>fire</div><div class="r"><span><kbd>Space</kbd></span>open doors</div></div>
+</div>
+<div id="foot">Ask it something: <b>mikeayles.com/blog/geforce2-llm</b></div>
+</div>
+<script>
+const v = document.getElementById('v'), ov = document.getElementById('ov'), cu = document.getElementById('cu');
+v.onerror = () => setTimeout(() => { v.src = '/stream?' + Date.now(); }, 1000);
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(n, a) { const e = document.createElementNS(SVGNS, n); for (const k in a) e.setAttribute(k, a[k]); return e; }
+const GROUP = {vector: '#4dd0e1', attention: '#ffd54f', logits: '#f06292', products: '#81c784', cache: '#e0e0e0'};
+let L = null, stamp = null, rects = [], spotIdx = 0;
+// the screen (L.screen.w x h) fills the 1440 x 1080 view; the capture frame is placed so its pixels land on the
+// screen pixels they show (capture = a * screen + b)
+function place() {
+  const W = 1440, H = 1080;
+  if (!L || !L.screen || document.body.classList.contains('doom')) {
+    Object.assign(v.style, {left: '0px', top: '0px', width: W + 'px', height: H + 'px'});
+    ov.replaceChildren(); return;
+  }
+  const [ax, bx, ay, by] = L.video.map, sw = L.screen.w, sh = L.screen.h;
+  const kx = W / sw, ky = H / sh;
+  Object.assign(v.style, {left: (-kx * bx / ax) + 'px', top: (-ky * by / ay) + 'px',
+                          width: (kx * 1920 / ax) + 'px', height: (ky * 1080 / ay) + 'px'});
+  ov.setAttribute('viewBox', `0 0 ${sw} ${sh}`); ov.setAttribute('preserveAspectRatio', 'none');
+  cu.setAttribute('viewBox', `0 0 ${sw} ${sh}`); cu.setAttribute('preserveAspectRatio', 'none');
+}
+async function loadLayout() {
+  try { const r = await (await fetch('/layout')).json(); if (r.stamp === stamp && L) { L.video = r.video; place(); return; } L = r; stamp = r.stamp; }
+  catch (e) { return; }
+  place(); ov.replaceChildren(); rects = [];
+  if (!L.regions) return;
+  const regs = L.regions.slice().sort((a, b) => b.w * b.h - a.w * a.h);
+  const sx = L.screen.w / 1440;   // screen px per view px, for label sizes
+  for (const r of regs) {
+    const c = GROUP[r.group] || '#fff', sub = r.group === 'products' && r.name !== 'products';
+    const rc = el('rect', {x: r.x, y: r.y, width: Math.max(r.w, 2 * sx), height: Math.max(r.h, 2 * sx), stroke: c});
+    if (sub) rc.setAttribute('stroke-dasharray', '4 3');
+    ov.appendChild(rc);
+    if (!sub) rects.push([rc, r]);
+    if (!sub && r.h >= 14 * sx && r.w >= 70 * sx) {
+      const t = el('text', {x: r.x + 4 * sx, y: r.y + 15 * sx, fill: c, transform: ''});
+      t.style.fontSize = (15 * sx) + 'px'; t.style.strokeWidth = (4 * sx) + 'px'; t.textContent = r.name; ov.appendChild(t);
+    }
+  }
+  rects.sort((a, b) => a[1].addr - b[1].addr);
+}
+function spot() {
+  if (!rects.length || document.body.classList.contains('doom')) return;
+  for (const [rc] of rects) rc.classList.remove('spot');
+  const [rc, r] = rects[spotIdx++ % rects.length];
+  rc.classList.add('spot'); ov.appendChild(rc);
+  document.getElementById('sn').textContent = r.name;
+  document.getElementById('sn').style.color = GROUP[r.group] || '#fff';
+  document.getElementById('sd').textContent = r.descr + `  (VRAM 0x${r.addr.toString(16).padStart(7, '0')}, ${r.w} x ${r.h})`;
+}
+loadLayout(); setInterval(loadLayout, 5000); setInterval(spot, 6000); setTimeout(spot, 1500);
+async function tick() {
+  try { const r = await (await fetch('/status')).json();
+        const d = r.mode === 'doom'; if (d !== document.body.classList.contains('doom')) { document.body.classList.toggle('doom', d); place(); } }
+  catch (e) {}
+}
+setInterval(tick, 2000); tick();
+// chat feed
+const nq = document.getElementById('nq'), na = document.getElementById('na'), ns = document.getElementById('ns'), prev = document.getElementById('prev');
+let cur = null;
+function archive() {
+  if (!cur || !cur.a) return;
+  const e = document.createElement('div'); e.className = 'e';
+  const q = document.createElement('div'); q.className = 'q'; q.textContent = '> ' + cur.q;
+  const a = document.createElement('div'); a.className = 'a'; a.textContent = cur.a;
+  e.append(q, a); prev.insertBefore(e, prev.children[1] || null);
+  while (prev.children.length > 5) prev.removeChild(prev.lastChild);
+}
+function chat(e) {
+  if (e.type === 'cur') return cursor(e);
+  if (e.type === 'q') { archive(); cur = {q: e.text, a: ''}; nq.textContent = e.text; na.textContent = ''; na.className = 'a live'; ns.textContent = ''; }
+  else if (e.type === 'tok') { if (!cur) cur = {q: '', a: ''}; cur.a += e.text; na.textContent = cur.a; na.className = 'a live'; }
+  else if (e.type === 'end') { na.className = 'a'; if (e.text) ns.textContent = e.text; }
+}
+const es = new EventSource('/chat/stream'); es.onmessage = m => chat(JSON.parse(m.data));
+// token cursor (K/V cache position, chosen logit), in screen pixels
+function cursor(e) {
+  if (!L || !L.screen) return;
+  const sx = L.screen.w / 1440; cu.replaceChildren(); let lab = null;
+  for (const [x, y, w, h, kind] of e.rects) {
+    if (kind === 'logit') { cu.appendChild(el('circle', {cx: x + w / 2, cy: y + h / 2, r: 11 * sx, class: 'ring'})); lab = [x + w / 2 + 16 * sx, y + 8 * sx]; }
+    else if (kind === 'v') { cu.appendChild(el('path', {d: `M${x + w / 2 - 6 * sx} ${y - 11 * sx} h${12 * sx} l${-6 * sx} ${8 * sx} z`, class: 't'}));
+                             cu.appendChild(el('rect', {x: x - 1, y: y, width: w + 2, height: h, class: 'o'})); }
+    else if (kind === 'k') { cu.appendChild(el('path', {d: `M${Math.max(x - 11 * sx, 0)} ${y + h / 2 - 6 * sx} v${12 * sx} l${8 * sx} ${-6 * sx} z`, class: 't'}));
+                             cu.appendChild(el('rect', {x: x, y: y - 1, width: w, height: h + 2, class: 'o'})); }
+  }
+  if (lab) { const t = el('text', {x: lab[0], y: lab[1]}); t.style.fontSize = (22 * sx) + 'px'; t.style.strokeWidth = (5 * sx) + 'px';
+             t.textContent = JSON.stringify(e.piece); cu.appendChild(t); }
+}
+</script></body></html>"""
+
+
 
 class Capture:
     def __init__(self, device, size, fps):
@@ -474,6 +627,8 @@ class Handler(BaseHTTPRequestHandler):
         c = self.cap
         if u.path == "/":
             return self.send(200, "text/html; charset=utf-8", PAGE)
+        if u.path == "/obs":
+            return self.send(200, "text/html; charset=utf-8", OBS_PAGE)
         if u.path == "/layout":
             lay = dict(Handler.layout or {})
             ax, bx, ay, by = Handler.vmap
