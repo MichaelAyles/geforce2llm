@@ -327,46 +327,42 @@ setInterval(() => { if (mc.checked) loadLayout(); }, 5000);
 # aspect, with the memory map drawn over it and one region at a time spotlighted with its description; right, the
 # question being answered, the answer as it streams, the last few answers and a legend. Doom mode shows the screen
 # and Doom's controls instead.
-OBS_PAGE = b"""<!DOCTYPE html>
+OBS_PAGE = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>GeForce2 stream</title>
 <style>
 html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0c0c0c;color:#ddd;font:20px system-ui,sans-serif}
-#view{position:absolute;left:0;top:0;width:1440px;height:1080px;overflow:hidden;background:#000}
-#v{position:absolute;left:0;top:0;width:1440px;height:1080px}
-#ov,#cu{position:absolute;left:0;top:0;width:1440px;height:1080px;pointer-events:none}
-#ov rect{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;opacity:.55}
-#ov rect.spot{opacity:1;stroke-width:3;fill:rgba(255,255,255,.08);stroke-dasharray:none}
-#ov text{font:15px ui-monospace,monospace;paint-order:stroke;stroke:#000;stroke-width:4px}
-#cu .t{fill:#fff} #cu .o{fill:none;stroke:#fff;stroke-opacity:.5;stroke-width:1.5;vector-effect:non-scaling-stroke}
-#cu .ring{fill:none;stroke:#fff;stroke-width:3;vector-effect:non-scaling-stroke}
-#cu text{font:22px ui-monospace,monospace;fill:#fff;paint-order:stroke;stroke:#000;stroke-width:5px}
+#v{position:absolute;left:0;top:0;width:1440px;height:1080px;z-index:0}
+#cv{position:absolute;left:0;top:0;width:1440px;height:1080px;z-index:1;background:#000;transition:opacity .5s}
+#cv.fade{opacity:0}
 #side{position:absolute;left:1440px;top:0;width:480px;height:1080px;box-sizing:border-box;padding:26px 26px 20px;
-      display:flex;flex-direction:column;gap:18px;background:#111;border-left:1px solid #2a2a2a}
-h1{margin:0;font:700 30px/1.15 system-ui,sans-serif;color:#fff} h1 small{display:block;margin-top:8px;font:400 17px/1.35 system-ui,sans-serif;color:#9a9a9a}
+      display:flex;flex-direction:column;gap:16px;background:#111;border-left:1px solid #2a2a2a;z-index:2}
+h1{margin:0;font:700 28px/1.15 system-ui,sans-serif;color:#fff} h1 small{display:block;margin-top:8px;font:400 16px/1.35 system-ui,sans-serif;color:#9a9a9a}
 .lab{font:600 13px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#777;margin-bottom:6px}
-#now .q{font:600 22px/1.3 system-ui,sans-serif;color:#8ab4f8}
-#now .a{margin-top:8px;font:24px/1.35 ui-monospace,monospace;color:#f2f2f2;white-space:pre-wrap;max-height:300px;overflow:hidden}
-#now .a.live:after{content:"\\2588";color:#4a8;animation:b 1s steps(1) infinite} @keyframes b{50%{opacity:0}}
-#now .st{margin-top:8px;font:15px ui-monospace,monospace;color:#888}
-#prev{flex:1;overflow:hidden} #prev .e{margin-bottom:12px;font:16px/1.35 system-ui,sans-serif}
-#prev .e .q{color:#6f93c8} #prev .e .a{color:#aaa;font-family:ui-monospace,monospace}
-#spot{padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
-#spot .n{font:600 18px ui-monospace,monospace} #spot .d{margin-top:4px;font:16px/1.35 system-ui,sans-serif;color:#bbb}
-#leg{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font:15px system-ui,sans-serif;color:#aaa}
+#now .q{font:600 21px/1.3 system-ui,sans-serif;color:#8ab4f8}
+#now .a{margin-top:8px;font:22px/1.35 ui-monospace,monospace;color:#f2f2f2;white-space:pre-wrap;max-height:240px;overflow:hidden}
+#now .a.live:after{content:"\2588";color:#4a8;animation:b 1s steps(1) infinite} @keyframes b{50%{opacity:0}}
+#now .st{margin-top:6px;font:14px ui-monospace,monospace;color:#888}
+#ex{padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
+#ex .n{font:600 19px system-ui,sans-serif;color:#fff} #ex .d{margin-top:6px;font:16px/1.4 system-ui,sans-serif;color:#bbb}
+#ex .d b{color:#eee;font-weight:600}
+#spot .n{font:600 17px ui-monospace,monospace} #spot .d{margin-top:4px;font:15px/1.35 system-ui,sans-serif;color:#bbb}
+#leg{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font:14px system-ui,sans-serif;color:#aaa}
 #leg i{display:inline-block;width:12px;height:12px;margin-right:7px;border-radius:2px;vertical-align:-1px}
-#foot{font:17px/1.35 system-ui,sans-serif;color:#ccc;border-top:1px solid #2a2a2a;padding-top:14px}
-#foot b{color:#fff}
-#llm,#doom{display:flex;flex-direction:column;gap:18px;flex:1;min-height:0}
+#prev{flex:1;overflow:hidden;min-height:0} #prev .e{margin-bottom:10px;font:15px/1.35 system-ui,sans-serif}
+#prev .e .q{color:#6f93c8} #prev .e .a{color:#aaa;font-family:ui-monospace,monospace}
+#foot{font:17px/1.35 system-ui,sans-serif;color:#ccc;border-top:1px solid #2a2a2a;padding-top:12px} #foot b{color:#fff}
+#dots{display:flex;gap:6px;margin-top:10px} #dots span{flex:1;height:4px;border-radius:2px;background:#333} #dots span.on{background:#8ab4f8}
+#llm,#doom{display:flex;flex-direction:column;gap:16px;flex:1;min-height:0}
 body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 #doom .r{display:flex;gap:12px;font:17px system-ui,sans-serif;color:#bbb;margin:3px 0}
 #doom kbd{min-width:24px;padding:1px 7px;border:1px solid #555;border-bottom-width:3px;border-radius:4px;background:#222;color:#fff;font:15px ui-monospace,monospace;text-align:center}
 </style></head><body>
-<div id="view"><img id="v" src="/stream" alt=""><svg id="ov"></svg><svg id="cu"></svg></div>
+<img id="v" src="/stream" alt=""><canvas id="cv" width="1440" height="1080"></canvas>
 <div id="side">
 <h1>A language model on a GeForce2 MX<small>A graphics card from 2000: no shaders, no CUDA, no PC. Every multiply happens in its fixed-function 3D engine. The picture is its video memory, live.</small></h1>
 <div id="llm">
   <div id="now"><div class="lab">Now answering</div><div class="q" id="nq">waiting for a question</div><div class="a" id="na"></div><div class="st" id="ns"></div></div>
-  <div id="spot"><div class="lab">In memory</div><div class="n" id="sn"></div><div class="d" id="sd"></div></div>
+  <div id="ex"><div class="lab" id="exl">On screen</div><div class="n" id="exn"></div><div class="d" id="exd"></div><div id="dots"></div></div>
   <div id="leg">
     <span><i style="background:#4dd0e1"></i>vectors</span><span><i style="background:#81c784"></i>matrix products</span>
     <span><i style="background:#ffd54f"></i>attention</span><span><i style="background:#e0e0e0"></i>key/value cache</span>
@@ -383,69 +379,142 @@ body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 <div id="foot">Ask it something: <b>mikeayles.com/blog/geforce2-llm</b></div>
 </div>
 <script>
-const v = document.getElementById('v'), ov = document.getElementById('ov'), cu = document.getElementById('cu');
+const v = document.getElementById('v'), cv = document.getElementById('cv'), g = cv.getContext('2d');
 v.onerror = () => setTimeout(() => { v.src = '/stream?' + Date.now(); }, 1000);
-const SVGNS = 'http://www.w3.org/2000/svg';
-function el(n, a) { const e = document.createElementNS(SVGNS, n); for (const k in a) e.setAttribute(k, a[k]); return e; }
 const GROUP = {vector: '#4dd0e1', attention: '#ffd54f', logits: '#f06292', products: '#81c784', cache: '#e0e0e0'};
-let L = null, stamp = null, rects = [], spotIdx = 0;
-// the screen (L.screen.w x h) fills the 1440 x 1080 view; the capture frame is placed so its pixels land on the
-// screen pixels they show (capture = a * screen + b)
-function place() {
-  const W = 1440, H = 1080;
-  if (!L || !L.screen || document.body.classList.contains('doom')) {
-    Object.assign(v.style, {left: '0px', top: '0px', width: W + 'px', height: H + 'px'});
-    ov.replaceChildren(); return;
-  }
-  const [ax, bx, ay, by] = L.video.map, sw = L.screen.w, sh = L.screen.h;
-  const kx = W / sw, ky = H / sh;
-  Object.assign(v.style, {left: (-kx * bx / ax) + 'px', top: (-ky * by / ay) + 'px',
-                          width: (kx * 1920 / ax) + 'px', height: (ky * 1080 / ay) + 'px'});
-  ov.setAttribute('viewBox', `0 0 ${sw} ${sh}`); ov.setAttribute('preserveAspectRatio', 'none');
-  cu.setAttribute('viewBox', `0 0 ${sw} ${sh}`); cu.setAttribute('preserveAspectRatio', 'none');
+let L = null, cur = null, curMarks = null, spotIdx = 0, spotR = null;
+
+// ---- scenes: each is a list of panels {src: [x, y, w, h] in screen pixels, dst: [x, y, w, h] on the canvas,
+// rows: draw screen row by row (each row its own capture line), title}, plus the sidebar text
+const SCENES = {
+  full: {secs: 45, name: 'The whole working set',
+    text: 'Everything the model is working on, scanned straight out of VRAM as it computes. Every rectangle is a tensor at its real shape. The highlighted box moves around to show what each one is.',
+    panels: () => [{src: [0, 0, 1600, 1200], dst: [0, 0, 1440, 1080]}], spot: true},
+  cache: {secs: 25, name: 'The key/value cache',
+    text: 'Every word the model has read or written leaves a <b>key</b> and a <b>value</b> here, for each of its 8 layers, so the next word can look back at it. Top: keys, a new row every 4 words. Bottom: values, a new column every word. The white ticks mark where this word is being written. Each answer fills it from the left again.',
+    panels: () => [{src: [0, 548, 1600, 256], dst: [0, 40, 1440, 352], title: 'keys: 8 layers, 32 rows each'},
+                   {src: [0, 804, 1024, 396], dst: [0, 440, 1440, 557], title: 'values: 8 layers, one column per word'}]},
+  products: {secs: 25, name: 'Matrix multiplies',
+    text: 'About 90% of the work. The weights sit in VRAM as textures. Each pass draws a rectangle where every pixel is <b>4 multiply-adds</b>, done by the register combiners. Then reduction passes add the left half to the right half, halving the width again and again until one column is left: the output vector. The shapes are the layers: q (512 wide), the feed-forward layer (1408 wide), attention.',
+    panels: () => [{src: [0, 36, 800, 512], dst: [0, 80, 1440, 922], title: 'products zone, left half, 1.8x'}]},
+  top: {secs: 30, name: 'The coloured rows at the top',
+    text: 'Each thin row is a vector: <b>one byte per number</b>, red positive, blue negative, black zero. Rows 0-7: the model\'s working vectors (the residual stream, query, key, value, the 1408-wide feed-forward layer). Rows 8-31: attention, a row per head. Rows 32-35: the <b>logits</b>, one byte for each of 4096 words, then the same with random noise added. The brightest pixel there is the next word.',
+    panels: () => [{src: [0, 0, 800, 36], dst: [0, 60, 1440, 432], rows: true, title: 'columns 0-799, every row 12x'},
+                   {src: [800, 0, 800, 36], dst: [0, 560, 1440, 432], rows: true, title: 'columns 800-1599'}]},
+};
+const ORDER = ['full', 'cache', 'products', 'top'];
+let pinned = 'auto', scene = 'full', sceneT0 = performance.now();
+const dots = document.getElementById('dots');
+for (const k of ORDER) { const d = document.createElement('span'); d.dataset.k = k; dots.appendChild(d); }
+function setScene(k) {
+  if (k === scene) return;
+  cv.classList.add('fade');
+  setTimeout(() => { scene = k; sceneT0 = performance.now(); sidebar(); cv.classList.remove('fade'); }, 500);
 }
-async function loadLayout() {
-  try { const r = await (await fetch('/layout')).json(); if (r.stamp === stamp && L) { L.video = r.video; place(); return; } L = r; stamp = r.stamp; }
-  catch (e) { return; }
-  place(); ov.replaceChildren(); rects = [];
-  if (!L.regions) return;
-  const regs = L.regions.slice().sort((a, b) => b.w * b.h - a.w * a.h);
-  const sx = L.screen.w / 1440;   // screen px per view px, for label sizes
-  for (const r of regs) {
-    const c = GROUP[r.group] || '#fff', sub = r.group === 'products' && r.name !== 'products';
-    const rc = el('rect', {x: r.x, y: r.y, width: Math.max(r.w, 2 * sx), height: Math.max(r.h, 2 * sx), stroke: c});
-    if (sub) rc.setAttribute('stroke-dasharray', '4 3');
-    ov.appendChild(rc);
-    if (!sub) rects.push([rc, r]);
-    if (!sub && r.h >= 14 * sx && r.w >= 70 * sx) {
-      const t = el('text', {x: r.x + 4 * sx, y: r.y + 15 * sx, fill: c, transform: ''});
-      t.style.fontSize = (15 * sx) + 'px'; t.style.strokeWidth = (4 * sx) + 'px'; t.textContent = r.name; ov.appendChild(t);
+function sidebar() {
+  const S = SCENES[scene];
+  document.getElementById('exn').textContent = S.name;
+  document.getElementById('exd').innerHTML = S.text + (S.spot && spotR ? `<div id="spot" style="margin-top:10px"><div class="n" style="color:${GROUP[spotR.group] || '#fff'}">${spotR.name}</div><div class="d">${spotR.descr}</div></div>` : '');
+  for (const d of dots.children) d.classList.toggle('on', d.dataset.k === scene);
+}
+setInterval(() => {
+  if (pinned !== 'auto') { if (SCENES[pinned]) setScene(pinned); return; }
+  if ((performance.now() - sceneT0) / 1000 > SCENES[scene].secs) setScene(ORDER[(ORDER.indexOf(scene) + 1) % ORDER.length]);
+}, 500);
+
+// ---- drawing: capture pixel = a * screen pixel + b (the measured map)
+function cap(x, y) { const [ax, bx, ay, by] = L.video.map; return [ax * x + bx, ay * y + by]; }
+function draw() {
+  g.fillStyle = '#000'; g.fillRect(0, 0, 1440, 1080);
+  g.imageSmoothingEnabled = false;
+  const doom = document.body.classList.contains('doom');
+  if (!L || !L.screen || doom || !v.naturalWidth) { if (v.naturalWidth) g.drawImage(v, 0, 0, 1440, 1080); return; }
+  for (const P of SCENES[scene].panels()) panel(P);
+}
+function panel(P) {
+  const [x, y, w, h] = P.src, [dx, dy, dw, dh] = P.dst, [ax, , ay] = L.video.map;
+  if (P.rows) {
+    const rh = dh / h;
+    for (let r = 0; r < h; r++) {
+      const [cx, cy] = cap(x, y + r + 0.5);
+      g.drawImage(v, cx, Math.floor(cy), ax * w, 1, dx, dy + r * rh, dw, rh);
+    }
+  } else {
+    const [cx, cy] = cap(x, y); g.drawImage(v, cx, cy, ax * w, ay * h, dx, dy, dw, dh);
+  }
+  const sx = dw / w, sy = dh / h;
+  const map = (r) => [dx + (r.x - x) * sx, dy + (r.y - y) * sy, r.w * sx, r.h * sy];
+  g.save(); g.beginPath(); g.rect(dx, dy, dw, dh); g.clip();
+  // region outlines and names
+  g.lineWidth = 1.5; g.font = '15px ui-monospace,monospace'; g.textBaseline = 'top';
+  for (const r of L.regions) {
+    if (r.x >= x + w || r.x + r.w <= x || r.y >= y + h || r.y + r.h <= y) continue;
+    const sub = r.group === 'products' && r.name !== 'products';
+    const [X, Y, W, H] = map(r), c = GROUP[r.group] || '#fff';
+    g.globalAlpha = sub ? .45 : .6; g.strokeStyle = c; g.setLineDash(sub ? [5, 4] : []);
+    g.strokeRect(X + .5, Y + .5, Math.max(W - 1, 1), Math.max(H - 1, 1));
+    if (!sub && H >= 11 && W >= 60) {
+      g.globalAlpha = 1; g.setLineDash([]); g.lineWidth = 4; g.strokeStyle = '#000';
+      const t = r.name, fy = Y + Math.max((H - 15) / 2, 1) * (H < 20 ? 1 : 0) + (H < 20 ? 0 : 3);
+      g.strokeText(t, X + 5, fy); g.fillStyle = c; g.fillText(t, X + 5, fy); g.lineWidth = 1.5;
     }
   }
-  rects.sort((a, b) => a[1].addr - b[1].addr);
+  g.setLineDash([]); g.globalAlpha = 1;
+  // spotlight (full scene)
+  if (SCENES[scene].spot && spotR) {
+    const [X, Y, W, H] = map(spotR), p = 7;
+    g.lineWidth = 3; g.strokeStyle = GROUP[spotR.group] || '#fff'; g.fillStyle = 'rgba(255,255,255,.08)';
+    g.fillRect(X - p, Y - p, W + 2 * p, H + 2 * p); g.strokeRect(X - p, Y - p, W + 2 * p, H + 2 * p);
+  }
+  // token cursor
+  if (curMarks) {
+    g.fillStyle = '#fff'; g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.5;
+    for (const [rx, ry, rw, rhh, kind] of curMarks.rects) {
+      if (rx >= x + w || rx + rw <= x || ry >= y + h || ry + rhh <= y) continue;
+      const [X, Y, W, H] = map({x: rx, y: ry, w: rw, h: rhh});
+      if (kind === 'logit') {
+        g.lineWidth = 3; g.strokeStyle = '#fff'; g.beginPath(); g.arc(X + W / 2, Y + H / 2, 11, 0, 7); g.stroke();
+        g.font = '22px ui-monospace,monospace'; g.lineWidth = 5; g.strokeStyle = '#000';
+        const t = JSON.stringify(curMarks.piece); g.strokeText(t, X + W / 2 + 16, Y - 2); g.fillStyle = '#fff'; g.fillText(t, X + W / 2 + 16, Y - 2);
+        g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,.55)'; g.fillStyle = '#fff';
+      } else if (kind === 'v') {
+        g.beginPath(); g.moveTo(X + W / 2 - 6, Y - 11); g.lineTo(X + W / 2 + 6, Y - 11); g.lineTo(X + W / 2, Y - 3); g.fill();
+        g.strokeRect(X - 1, Y, W + 2, H);
+      } else if (kind === 'k') {
+        g.beginPath(); g.moveTo(Math.max(X - 11, 0), Y + H / 2 - 6); g.lineTo(Math.max(X - 11, 0), Y + H / 2 + 6); g.lineTo(Math.max(X - 3, 8), Y + H / 2); g.fill();
+        g.strokeRect(X, Y - 1, W, H + 2);
+      }
+    }
+  }
+  g.restore();
+  if (P.title) {
+    g.font = '600 17px system-ui,sans-serif'; g.textBaseline = 'bottom'; g.fillStyle = '#9a9a9a';
+    g.fillText(P.title, dx + 4, dy - 8);
+  }
 }
-function spot() {
-  if (!rects.length || document.body.classList.contains('doom')) return;
-  // a padded box around the spotlighted region, so 1-pixel-high vectors show up too
-  const old = ov.querySelector('rect.spot'); if (old) old.remove();
-  const [, r] = rects[spotIdx++ % rects.length];
-  const p = 6 * L.screen.w / 1440;
-  ov.appendChild(el('rect', {x: r.x - p, y: r.y - p, width: r.w + 2 * p, height: r.h + 2 * p,
-                             stroke: GROUP[r.group] || '#fff', class: 'spot'}));
-  document.getElementById('sn').textContent = r.name;
-  document.getElementById('sn').style.color = GROUP[r.group] || '#fff';
-  document.getElementById('sd').textContent = r.descr + `  (VRAM 0x${r.addr.toString(16).padStart(7, '0')}, ${r.w} x ${r.h})`;
-}
-loadLayout(); setInterval(loadLayout, 5000); setInterval(spot, 6000); setTimeout(spot, 1500);
+let last = 0;
+function loop(t) { if (t - last > 40) { last = t; try { draw(); } catch (e) {} } requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+
+// ---- layout, mode, scene pin
+async function loadLayout() { try { L = await (await fetch('/layout')).json(); } catch (e) {} }
+loadLayout(); setInterval(loadLayout, 5000);
+let spotList = [];
+setInterval(() => {
+  if (!L || !L.regions) return;
+  spotList = L.regions.filter(r => !(r.group === 'products' && r.name !== 'products')).sort((a, b) => a.addr - b.addr);
+  spotR = spotList[spotIdx++ % spotList.length]; if (scene === 'full') sidebar();
+}, 6000);
 async function tick() {
   try { const r = await (await fetch('/status')).json();
-        const d = r.mode === 'doom'; if (d !== document.body.classList.contains('doom')) { document.body.classList.toggle('doom', d); place(); } }
+        document.body.classList.toggle('doom', r.mode === 'doom');
+        if (r.obs_scene && r.obs_scene !== pinned) { pinned = r.obs_scene; if (pinned === 'auto') sceneT0 = performance.now(); } }
   catch (e) {}
 }
-setInterval(tick, 2000); tick();
-// chat feed
+setInterval(tick, 2000); tick(); sidebar();
+
+// ---- chat feed
 const nq = document.getElementById('nq'), na = document.getElementById('na'), ns = document.getElementById('ns'), prev = document.getElementById('prev');
-let cur = null;
 function archive() {
   if (!cur || !cur.a) return;
   const e = document.createElement('div'); e.className = 'e';
@@ -455,27 +524,13 @@ function archive() {
   while (prev.children.length > 5) prev.removeChild(prev.lastChild);
 }
 function chat(e) {
-  if (e.type === 'cur') return cursor(e);
+  if (e.type === 'cur') { curMarks = e; return; }
   if (e.type === 'q') { archive(); cur = {q: e.text, a: ''}; nq.textContent = e.text; na.textContent = ''; na.className = 'a live'; ns.textContent = ''; }
   else if (e.type === 'tok') { if (!cur) cur = {q: '', a: ''}; cur.a += e.text; na.textContent = cur.a; na.className = 'a live'; }
   else if (e.type === 'end') { na.className = 'a'; if (e.text) ns.textContent = e.text; }
 }
 const es = new EventSource('/chat/stream'); es.onmessage = m => chat(JSON.parse(m.data));
-// token cursor (K/V cache position, chosen logit), in screen pixels
-function cursor(e) {
-  if (!L || !L.screen) return;
-  const sx = L.screen.w / 1440; cu.replaceChildren(); let lab = null;
-  for (const [x, y, w, h, kind] of e.rects) {
-    if (kind === 'logit') { cu.appendChild(el('circle', {cx: x + w / 2, cy: y + h / 2, r: 11 * sx, class: 'ring'})); lab = [x + w / 2 + 16 * sx, y + 8 * sx]; }
-    else if (kind === 'v') { cu.appendChild(el('path', {d: `M${x + w / 2 - 6 * sx} ${y - 11 * sx} h${12 * sx} l${-6 * sx} ${8 * sx} z`, class: 't'}));
-                             cu.appendChild(el('rect', {x: x - 1, y: y, width: w + 2, height: h, class: 'o'})); }
-    else if (kind === 'k') { cu.appendChild(el('path', {d: `M${Math.max(x - 11 * sx, 0)} ${y + h / 2 - 6 * sx} v${12 * sx} l${8 * sx} ${-6 * sx} z`, class: 't'}));
-                             cu.appendChild(el('rect', {x: x, y: y - 1, width: w, height: h + 2, class: 'o'})); }
-  }
-  if (lab) { const t = el('text', {x: lab[0], y: lab[1]}); t.style.fontSize = (22 * sx) + 'px'; t.style.strokeWidth = (5 * sx) + 'px';
-             t.textContent = JSON.stringify(e.piece); cu.appendChild(t); }
-}
-</script></body></html>"""
+</script></body></html>""".encode()
 
 
 
@@ -559,6 +614,7 @@ class Handler(BaseHTTPRequestHandler):
     viewers = 0
     layout = None
     mode = "chat"
+    obs_scene = "auto"     # /obs page: auto (rotate) or one scene pinned (POST /obs/scene?s=)
     vmap = [1.2271, 0.2, 0.8996, 0.4]
 
     def log_message(self, *a):
@@ -616,6 +672,9 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self.send(200, "text/plain", f"map {m}\n".encode())
+        if u.path == "/obs/scene" and q.get("s") in ("auto", "full", "cache", "products", "top"):
+            Handler.obs_scene = q["s"]
+            return self.send(200, "text/plain", f"obs scene {q['s']}\n".encode())
         if u.path == "/mode" and q.get("m") in ("doom", "chat"):
             Handler.mode = q["m"]
             return self.send(200, "text/plain", f"{Handler.mode}\n".encode())
@@ -642,7 +701,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "application/json", json.dumps(dict(
                 device=getattr(c, "cur_dev", None), size=c.size, frames=c.n, fps=fps,
                 viewers=Handler.viewers, recording=bool(c.recorders), keys=Handler.keys.stat,
-                mode=Handler.mode)).encode())
+                mode=Handler.mode, obs_scene=Handler.obs_scene)).encode())
         if u.path == "/chat/stream":
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
