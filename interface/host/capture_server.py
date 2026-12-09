@@ -453,10 +453,12 @@ function panel(P) {
     const [X, Y, W, H] = map(r), c = GROUP[r.group] || '#fff';
     g.globalAlpha = sub ? .45 : .6; g.strokeStyle = c; g.setLineDash(sub ? [5, 4] : []);
     g.strokeRect(X + .5, Y + .5, Math.max(W - 1, 1), Math.max(H - 1, 1));
-    if (!sub && H >= 11 && W >= 60) {
-      g.globalAlpha = 1; g.setLineDash([]); g.lineWidth = 4; g.strokeStyle = '#000';
-      const t = r.name, fy = Y + Math.max((H - 15) / 2, 1) * (H < 20 ? 1 : 0) + (H < 20 ? 0 : 3);
-      g.strokeText(t, X + 5, fy); g.fillStyle = c; g.fillText(t, X + 5, fy); g.lineWidth = 1.5;
+    if (!sub && H >= 9 && W >= 60) {
+      // the label fits its row: thin rows (the top band at 12 px a row) get a smaller font
+      const fs = Math.min(15, Math.floor(H - 2)), fy = Y + (H < 20 ? (H - fs) / 2 : 3);
+      g.font = fs + 'px ui-monospace,monospace';
+      g.globalAlpha = 1; g.setLineDash([]); g.lineWidth = fs < 12 ? 3 : 4; g.strokeStyle = '#000';
+      g.strokeText(r.name, X + 5, fy); g.fillStyle = c; g.fillText(r.name, X + 5, fy); g.lineWidth = 1.5;
     }
   }
   g.setLineDash([]); g.globalAlpha = 1;
@@ -526,7 +528,7 @@ function archive() {
 function chat(e) {
   if (e.type === 'cur') { curMarks = e; return; }
   if (e.type === 'q') { archive(); cur = {q: e.text, a: ''}; nq.textContent = e.text; na.textContent = ''; na.className = 'a live'; ns.textContent = ''; }
-  else if (e.type === 'tok') { if (!cur) cur = {q: '', a: ''}; cur.a += e.text; na.textContent = cur.a; na.className = 'a live'; }
+  else if (e.type === 'tok') { if (!cur) { cur = {q: '', a: ''}; nq.textContent = ''; } cur.a += e.text; na.textContent = cur.a; na.className = 'a live'; }
   else if (e.type === 'end') { na.className = 'a'; if (e.text) ns.textContent = e.text; }
 }
 const es = new EventSource('/chat/stream'); es.onmessage = m => chat(JSON.parse(m.data));
