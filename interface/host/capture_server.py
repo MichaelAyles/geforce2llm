@@ -331,7 +331,6 @@ OBS_PAGE = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>GeForce2 stream</title>
 <style>
 html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0c0c0c;color:#ddd;font:20px system-ui,sans-serif}
-#v{position:absolute;left:0;top:0;width:1440px;height:1080px;z-index:0}
 #cv{position:absolute;left:0;top:0;width:1440px;height:1080px;z-index:1;background:#000;transition:opacity .5s}
 #cv.fade{opacity:0}
 #side{position:absolute;left:1440px;top:0;width:480px;height:1080px;box-sizing:border-box;padding:26px 26px 20px;
@@ -359,7 +358,7 @@ body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 #doom .r{display:flex;gap:12px;font:17px system-ui,sans-serif;color:#bbb;margin:3px 0}
 #doom kbd{min-width:24px;padding:1px 7px;border:1px solid #555;border-bottom-width:3px;border-radius:4px;background:#222;color:#fff;font:15px ui-monospace,monospace;text-align:center}
 </style></head><body>
-<img id="v" src="/stream" alt=""><canvas id="cv" width="1440" height="1080"></canvas>
+<canvas id="cv" width="1440" height="1080"></canvas>
 <div id="side">
 <h1>A language model on a GeForce2 MX<small>A graphics card from 2000: no shaders, no CUDA, no PC. Every multiply happens in its fixed-function 3D engine. The picture is its video memory, live.</small></h1>
 <div id="llm">
@@ -381,8 +380,46 @@ body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 <div id="foot">Ask it something: <b>mikeayles.com/blog/geforce2-llm</b></div>
 </div>
 <script>
-const v = document.getElementById('v'), cv = document.getElementById('cv'), g = cv.getContext('2d');
-v.onerror = () => setTimeout(() => { v.src = '/stream?' + Date.now(); }, 1000);
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+// The capture frames: read /stream ourselves and decode each JPEG, rather than a hidden <img src=/stream>.
+// Firefox stops advancing a multipart <img> it never paints (it sat under the canvas), which froze the picture
+// for seconds at a time. v is the newest decoded frame (an ImageBitmap); a frame is drawn as soon as it decodes,
+// and frames that arrive while one is still decoding are skipped, so it never falls behind.
+let v = {naturalWidth: 0};
+async function pump() {
+  const dec = new TextDecoder();
+  for (;;) {
+    try {
+      const rd = (await fetch('/stream?' + Date.now(), {cache: 'no-store'})).body.getReader();
+      let buf = new Uint8Array(0), busy = false;
+      for (;;) {
+        const {value, done} = await rd.read();
+        if (done) break;
+        const nb = new Uint8Array(buf.length + value.length); nb.set(buf); nb.set(value, buf.length); buf = nb;
+        for (;;) {
+          // header: --frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n
+          let he = -1;
+          for (let i = 0; i + 3 < buf.length && i < 400; i++)
+            if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) { he = i; break; }
+          if (he < 0) break;
+          const m = /Content-Length: *(\d+)/i.exec(dec.decode(buf.subarray(0, he)));
+          if (!m) { buf = buf.subarray(he + 4); continue; }
+          const n = +m[1], start = he + 4;
+          if (buf.length < start + n + 2) break;
+          const jpg = buf.slice(start, start + n); buf = buf.subarray(start + n + 2);
+          if (busy) continue;
+          busy = true;
+          createImageBitmap(new Blob([jpg], {type: 'image/jpeg'})).then(b => {
+            const old = v; v = b; v.naturalWidth = b.width; if (old.close) old.close(); busy = false; frameDrawn = false;
+          }, () => { busy = false; });
+        }
+      }
+    } catch (e) {}
+    await new Promise(r => setTimeout(r, 1000));
+  }
+}
+let frameDrawn = true;
+pump();
 const GROUP = {vector: '#4dd0e1', attention: '#ffd54f', logits: '#f06292', products: '#81c784', cache: '#e0e0e0'};
 let L = null, cur = null, curMarks = null, spotIdx = 0, spotR = null;
 
@@ -511,9 +548,13 @@ function panel(P) {
     g.fillText(P.title, dx + 4, dy - 8);
   }
 }
+// redraw on every new frame, and at least 5 times a second for the overlays; a timer rather than
+// requestAnimationFrame, which a browser may pause for a window it thinks nobody is looking at
 let last = 0;
-function loop(t) { if (t - last > 40) { last = t; try { draw(); } catch (e) {} } requestAnimationFrame(loop); }
-requestAnimationFrame(loop);
+setInterval(() => {
+  const t = performance.now();
+  if (!frameDrawn || t - last > 200) { frameDrawn = true; last = t; try { draw(); } catch (e) {} }
+}, 15);
 
 // ---- layout, mode, scene pin
 async function loadLayout() { try { L = await (await fetch('/layout')).json(); } catch (e) {} }
