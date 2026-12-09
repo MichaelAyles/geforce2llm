@@ -133,6 +133,45 @@ async def publish_once(url, track):
                     pass
 
 
+class _Ctx:
+    """Wraps aiortc's libx264 context so extra x264 options are added when aiortc sets its own."""
+
+    extra = {}
+
+    def __init__(self, c):
+        object.__setattr__(self, "_c", c)
+
+    def __getattr__(self, k):
+        return getattr(self._c, k)
+
+    def __setattr__(self, k, v):
+        if k == "options":
+            v = {**v, **self.extra}
+        setattr(self._c, k, v)
+
+
+class _Av:
+    """Stands in for the av module inside aiortc.codecs.h264, to hand out wrapped encoder contexts."""
+
+    class CodecContext:
+        @staticmethod
+        def create(name, mode):
+            return _Ctx(av.CodecContext.create(name, mode))
+
+    def __getattr__(self, k):
+        return getattr(av, k)
+
+
+def tune_h264(kbps):
+    # aiortc caps H.264 at 3 Mbit/s, too little for 1080p of fine detail. It also tears down and rebuilds the
+    # encoder (a fresh keyframe, a visible pulse) whenever the receiver's bandwidth estimate moves by 10%, so
+    # pin the rate. And without VBV a 1080p keyframe leaves as one big burst that loses packets on the way:
+    # cap the rate over half a second so keyframes are spread out.
+    h264.DEFAULT_BITRATE = h264.MIN_BITRATE = h264.MAX_BITRATE = kbps * 1000
+    _Ctx.extra = {"x264-params": f"vbv-maxrate={kbps}:vbv-bufsize={kbps // 2}"}
+    h264.av = _Av()
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url-file", required=True)
@@ -145,10 +184,7 @@ async def main():
     ap.add_argument("--kbps", type=int, default=6000)
     a = ap.parse_args()
 
-    # aiortc caps H.264 at 3 Mbit/s, too little for a 1080p page of fine detail.
-    h264.DEFAULT_BITRATE = a.kbps * 1000
-    h264.MAX_BITRATE = a.kbps * 1000
-    h264.MIN_BITRATE = 1_000_000
+    tune_h264(a.kbps)
 
     url = open(os.path.expanduser(a.url_file)).read().strip()
     out = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-"]

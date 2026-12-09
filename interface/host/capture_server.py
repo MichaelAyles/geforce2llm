@@ -336,22 +336,24 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0c0c0c
 #cv.fade{opacity:0}
 #side{position:absolute;left:1440px;top:0;width:480px;height:1080px;box-sizing:border-box;padding:26px 26px 20px;
       display:flex;flex-direction:column;gap:16px;background:#111;border-left:1px solid #2a2a2a;z-index:2}
-h1{margin:0;font:700 28px/1.15 system-ui,sans-serif;color:#fff} h1 small{display:block;margin-top:8px;font:400 16px/1.35 system-ui,sans-serif;color:#9a9a9a}
+h1{flex:none;margin:0;font:700 28px/1.15 system-ui,sans-serif;color:#fff} h1 small{display:block;margin-top:8px;font:400 16px/1.35 system-ui,sans-serif;color:#9a9a9a}
 .lab{font:600 13px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#777;margin-bottom:6px}
-#now .q{font:600 21px/1.3 system-ui,sans-serif;color:#8ab4f8}
-#now .a{margin-top:8px;font:22px/1.35 ui-monospace,monospace;color:#f2f2f2;white-space:pre-wrap;max-height:240px;overflow:hidden}
-#now .a.live:after{content:"\2588";color:#4a8;animation:b 1s steps(1) infinite} @keyframes b{50%{opacity:0}}
-#now .st{margin-top:6px;font:14px ui-monospace,monospace;color:#888}
-#ex{padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
+#now{flex:none;height:290px;display:flex;flex-direction:column;overflow:hidden}
+#now .q{flex:none;max-height:55px;overflow:hidden;font:600 21px/1.3 system-ui,sans-serif;color:#8ab4f8}
+#now .a{flex:1;min-height:0;margin-top:8px;font:22px/1.35 ui-monospace,monospace;color:#f2f2f2;white-space:pre-wrap;overflow:hidden}
+#now .q.live:after,#now .a.live:after{content:"\2588";color:#4a8;animation:b 1s steps(1) infinite} @keyframes b{50%{opacity:0}}
+#now .st{flex:none;height:38px;margin-top:6px;overflow:hidden;font:14px/1.35 ui-monospace,monospace;color:#888}
+#ex{flex:none;height:270px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
+#ex .d{flex:1;min-height:0;overflow:hidden}
 #ex .n{font:600 19px system-ui,sans-serif;color:#fff} #ex .d{margin-top:6px;font:16px/1.4 system-ui,sans-serif;color:#bbb}
 #ex .d b{color:#eee;font-weight:600}
 #spot .n{font:600 17px ui-monospace,monospace} #spot .d{margin-top:4px;font:15px/1.35 system-ui,sans-serif;color:#bbb}
-#leg{display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font:14px system-ui,sans-serif;color:#aaa}
+#leg{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:3px 12px;font:14px system-ui,sans-serif;color:#aaa}
 #leg i{display:inline-block;width:12px;height:12px;margin-right:7px;border-radius:2px;vertical-align:-1px}
 #prev{flex:1;overflow:hidden;min-height:0} #prev .e{margin-bottom:10px;font:15px/1.35 system-ui,sans-serif}
 #prev .e .q{color:#6f93c8} #prev .e .a{color:#aaa;font-family:ui-monospace,monospace}
-#foot{font:17px/1.35 system-ui,sans-serif;color:#ccc;border-top:1px solid #2a2a2a;padding-top:12px} #foot b{color:#fff}
-#dots{display:flex;gap:6px;margin-top:10px} #dots span{flex:1;height:4px;border-radius:2px;background:#333} #dots span.on{background:#8ab4f8}
+#foot{flex:none;font:17px/1.35 system-ui,sans-serif;color:#ccc;border-top:1px solid #2a2a2a;padding-top:12px} #foot b{color:#fff}
+#dots{flex:none;display:flex;gap:6px;margin-top:10px} #dots span{flex:1;height:4px;border-radius:2px;background:#333} #dots span.on{background:#8ab4f8}
 #llm,#doom{display:flex;flex-direction:column;gap:16px;flex:1;min-height:0}
 body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 #doom .r{display:flex;gap:12px;font:17px system-ui,sans-serif;color:#bbb;margin:3px 0}
@@ -361,7 +363,7 @@ body:not(.doom) #doom{display:none} body.doom #llm{display:none}
 <div id="side">
 <h1>A language model on a GeForce2 MX<small>A graphics card from 2000: no shaders, no CUDA, no PC. Every multiply happens in its fixed-function 3D engine. The picture is its video memory, live.</small></h1>
 <div id="llm">
-  <div id="now"><div class="lab">Now answering</div><div class="q" id="nq">waiting for a question</div><div class="a" id="na"></div><div class="st" id="ns"></div></div>
+  <div id="now"><div class="lab" id="nl">Now answering</div><div class="q" id="nq">waiting for a question</div><div class="a" id="na"></div><div class="st" id="ns"></div></div>
   <div id="ex"><div class="lab" id="exl">On screen</div><div class="n" id="exn"></div><div class="d" id="exd"></div><div id="dots"></div></div>
   <div id="leg">
     <span><i style="background:#4dd0e1"></i>vectors</span><span><i style="background:#81c784"></i>matrix products</span>
@@ -525,11 +527,40 @@ function archive() {
   if (cur.q) e.append(q); e.append(a); prev.insertBefore(e, prev.children[1] || null);
   while (prev.children.length > 5) prev.removeChild(prev.lastChild);
 }
+// While the card reads the prompt (one forward pass per prompt token, before the first answer token) the question
+// types itself out in step with those passes. The prompt's length in tokens isn't sent, so it is estimated as
+// the chat template's overhead plus ~3.5 characters a token, and the overhead is relearned after each question.
+const nl = document.getElementById('nl');
+let pre = null, qShown = 0, qTarget = 0, overhead = 14;
+setInterval(() => {
+  if (!cur || qShown >= qTarget) return;
+  qShown = Math.min(qTarget, qShown + Math.max(1, Math.ceil((qTarget - qShown) / 10)));
+  nq.textContent = cur.q.slice(0, qShown);
+}, 45);
 function chat(e) {
-  if (e.type === 'cur') { curMarks = e; return; }
-  if (e.type === 'q') { archive(); cur = {q: e.text, a: ''}; nq.textContent = e.text; na.textContent = ''; na.className = 'a live'; ns.textContent = ''; }
-  else if (e.type === 'tok') { if (!cur) { cur = {q: '', a: ''}; nq.textContent = ''; } cur.a += e.text; na.textContent = cur.a; na.className = 'a live'; }
-  else if (e.type === 'end') { na.className = 'a'; if (e.text) ns.textContent = e.text; }
+  if (e.type === 'cur') {
+    curMarks = e;
+    if (pre && cur) qTarget = Math.min(cur.q.length, Math.round(cur.q.length * (e.pos + 1) / (overhead + cur.q.length / 3.5)));
+    if (pre) pre.steps = e.pos + 1;
+    return;
+  }
+  if (e.type === 'q') {
+    archive(); cur = {q: e.text, a: ''}; pre = {steps: 0}; qShown = qTarget = 0;
+    nq.textContent = ''; nq.className = 'q live'; nl.textContent = 'Reading the question';
+    na.textContent = ''; na.className = 'a'; ns.textContent = '';
+  }
+  else if (e.type === 'tok') {
+    if (!cur) { cur = {q: '', a: ''}; nq.textContent = ''; }
+    if (pre) {
+      if (pre.steps > 0) overhead = Math.max(0, 0.5 * overhead + 0.5 * (pre.steps - cur.q.length / 3.5));
+      pre = null; qTarget = cur.q.length; nq.className = 'q'; nl.textContent = 'Now answering';
+    }
+    cur.a += e.text; na.textContent = cur.a; na.className = 'a live'; na.scrollTop = na.scrollHeight;
+  }
+  else if (e.type === 'end') {
+    if (pre && cur) { pre = null; qTarget = cur.q.length; nq.className = 'q'; nl.textContent = 'Now answering'; }
+    na.className = 'a'; if (e.text) ns.textContent = e.text;
+  }
 }
 const es = new EventSource('/chat/stream'); es.onmessage = m => chat(JSON.parse(m.data));
 </script></body></html>""".encode()
