@@ -338,12 +338,12 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#0c0c0c
       display:flex;flex-direction:column;gap:16px;background:#111;border-left:1px solid #2a2a2a;z-index:2}
 h1{flex:none;margin:0;font:700 28px/1.15 system-ui,sans-serif;color:#fff} h1 small{display:block;margin-top:8px;font:400 16px/1.35 system-ui,sans-serif;color:#9a9a9a}
 .lab{font:600 13px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#777;margin-bottom:6px}
-#now{flex:none;height:290px;display:flex;flex-direction:column;overflow:hidden}
+#now{flex:none;height:255px;display:flex;flex-direction:column;overflow:hidden}
 #now .q{flex:none;max-height:55px;overflow:hidden;font:600 21px/1.3 system-ui,sans-serif;color:#8ab4f8}
 #now .a{flex:1;min-height:0;margin-top:8px;font:22px/1.35 ui-monospace,monospace;color:#f2f2f2;white-space:pre-wrap;overflow:hidden}
 #now .q.live:after,#now .a.live:after{content:"\2588";color:#4a8;animation:b 1s steps(1) infinite} @keyframes b{50%{opacity:0}}
 #now .st{flex:none;height:38px;margin-top:6px;overflow:hidden;font:14px/1.35 ui-monospace,monospace;color:#888}
-#ex{flex:none;height:270px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
+#ex{flex:none;height:305px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:12px 14px;border:1px solid #333;border-radius:8px;background:#161616}
 #ex .d{flex:1;min-height:0;overflow:hidden}
 #ex .n{font:600 19px system-ui,sans-serif;color:#fff} #ex .d{margin-top:6px;font:16px/1.4 system-ui,sans-serif;color:#bbb}
 #ex .d b{color:#eee;font-weight:600}
@@ -393,9 +393,8 @@ const SCENES = {
     text: 'Everything the model is working on, scanned straight out of VRAM as it computes. Every rectangle is a tensor at its real shape. The highlighted box moves around to show what each one is.',
     panels: () => [{src: [0, 0, 1600, 1200], dst: [0, 0, 1440, 1080]}], spot: true},
   cache: {secs: 25, name: 'The key/value cache',
-    text: 'Every word the model has read or written leaves a <b>key</b> and a <b>value</b> here, for each of its 8 layers, so the next word can look back at it. Top: keys, a new row every 4 words. Bottom: values, a new column every word. The white ticks mark where this word is being written. Each answer fills it from the left again.',
-    panels: () => [{src: [0, 548, 1600, 256], dst: [0, 40, 1440, 352], title: 'keys: 8 layers, 32 rows each'},
-                   {src: [0, 804, 1024, 396], dst: [0, 440, 1440, 557], title: 'values: 8 layers, one column per word'}]},
+    text: 'Every word read or written leaves a <b>key</b> and a <b>value</b> here in each of the 8 layers, so later words can look back at it. There is room for 128 words; this zooms in on the part filled so far. Top: keys, 4 words to a row. Bottom: values, a column per word. White ticks: where this word goes.',
+    panels: cachePanels},
   products: {secs: 25, name: 'Matrix multiplies',
     text: 'About 90% of the work. The weights sit in VRAM as textures. Each pass draws a rectangle where every pixel is <b>4 multiply-adds</b>, done by the register combiners. Then reduction passes add the left half to the right half, halving the width again and again until one column is left: the output vector. The shapes are the layers: q (512 wide), the feed-forward layer (1408 wide), attention.',
     panels: () => [{src: [0, 36, 800, 512], dst: [0, 80, 1440, 922], title: 'products zone, left half, 1.8x'}]},
@@ -404,6 +403,20 @@ const SCENES = {
     panels: () => [{src: [0, 0, 800, 36], dst: [0, 60, 1440, 432], rows: true, title: 'columns 0-799, every row 12x'},
                    {src: [800, 0, 800, 36], dst: [0, 560, 1440, 432], rows: true, title: 'columns 800-1599'}]},
 };
+// the cache has room for 128 positions but a question and its answer use ~20, and it is cleared for each
+// question: show only the filled part (at least 16 positions, in steps of 8), brightened since the values are small
+let usedPos = 0;
+function cachePanels() {
+  const n = Math.min(128, Math.max(16, Math.ceil((usedPos + 2) / 8) * 8)), kr = n / 4, out = [];
+  const kh = 56, vw = 172, gap = 8, vy = 40 + 8 * kh + 70, vh = 1070 - vy;
+  for (let l = 0; l < 8; l++) {
+    out.push({src: [0, 548 + 32 * l, 1600, kr], dst: [0, 40 + l * kh, 1440, kh - 4], rows: true, gain: 2.5,
+              title: l ? null : `keys, 8 layers: the first ${n} of 128 positions, 4 to a row (brightness x2.5)`});
+    out.push({src: [128 * l, 804, n, 396], dst: [l * (vw + gap) + 4, vy, vw, vh], gain: 2.5,
+              title: l ? null : `values, 8 layers: one column per position, ${n} of 128 shown`});
+  }
+  return out;
+}
 const ORDER = ['full', 'cache', 'products', 'top'];
 let pinned = 'auto', scene = 'full', sceneT0 = performance.now();
 const dots = document.getElementById('dots');
@@ -435,6 +448,7 @@ function draw() {
 }
 function panel(P) {
   const [x, y, w, h] = P.src, [dx, dy, dw, dh] = P.dst, [ax, , ay] = L.video.map;
+  g.filter = P.gain ? `brightness(${P.gain})` : 'none';
   if (P.rows) {
     const rh = dh / h;
     for (let r = 0; r < h; r++) {
@@ -444,6 +458,7 @@ function panel(P) {
   } else {
     const [cx, cy] = cap(x, y); g.drawImage(v, cx, cy, ax * w, ay * h, dx, dy, dw, dh);
   }
+  g.filter = 'none';
   const sx = dw / w, sy = dh / h;
   const map = (r) => [dx + (r.x - x) * sx, dy + (r.y - y) * sy, r.w * sx, r.h * sy];
   g.save(); g.beginPath(); g.rect(dx, dy, dw, dh); g.clip();
@@ -539,13 +554,13 @@ setInterval(() => {
 }, 45);
 function chat(e) {
   if (e.type === 'cur') {
-    curMarks = e;
+    curMarks = e; usedPos = Math.max(usedPos, e.pos + 1);
     if (pre && cur) qTarget = Math.min(cur.q.length, Math.round(cur.q.length * (e.pos + 1) / (overhead + cur.q.length / 3.5)));
     if (pre) pre.steps = e.pos + 1;
     return;
   }
   if (e.type === 'q') {
-    archive(); cur = {q: e.text, a: ''}; pre = {steps: 0}; qShown = qTarget = 0;
+    archive(); cur = {q: e.text, a: ''}; pre = {steps: 0}; qShown = qTarget = 0; usedPos = 0;
     nq.textContent = ''; nq.className = 'q live'; nl.textContent = 'Reading the question';
     na.textContent = ''; na.className = 'a'; ns.textContent = '';
   }
